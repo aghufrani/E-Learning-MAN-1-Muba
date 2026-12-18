@@ -14,7 +14,7 @@
  * langsung terhubung ke Database Induk Satu Data di Google Sheets.
  */
 window.LMS_CONFIG = {
-  DEFAULT_GAS_WEB_APP_URL: '',
+  DEFAULT_GAS_WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbwrBmMUjog6iaq8fy1bogCRTdBnRFy8YTFNzJqljiqhe2bKYLcTuJQnuPfB_w8rMwjklA/exec',
   MAX_UPLOAD_SIZE_MB: 8,
   TP_FOLDER_URL: 'https://drive.google.com/drive/folders/1kiizMzFn1iJXxmpTFY3jI4TVFdI4z8Ju',
   GANJIL_FOLDER_URL: 'https://drive.google.com/drive/folders/1vbTViDcg8lKerIgtWYPbEtdATNRsa0T8',

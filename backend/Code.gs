@@ -313,9 +313,21 @@ function pepper_() {
 }
 function b64u_(bytes) { return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, ''); }
 function hmac_(data) { return b64u_(Utilities.computeHmacSha256Signature(data, secret_())); }
-function hashPw_(plain, saltId) {
-  var d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, pepper_() + '|' + saltId + '|' + plain, Utilities.Charset.UTF_8);
+function hashPwWith_(plain, saltId, pep) {
+  var d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, pep + '|' + saltId + '|' + plain, Utilities.Charset.UTF_8);
   return d.map(function (b) { var v = (b < 0 ? b + 256 : b).toString(16); return v.length === 1 ? '0' + v : v; }).join('');
+}
+function hashPw_(plain, saltId) {
+  return hashPwWith_(plain, saltId, pepper_());
+}
+function verifyPw_(plain, saltId, storedHash) {
+  if (!storedHash) return false;
+  if (hashPw_(plain, saltId) === storedHash) return true;
+  if (pepper_() !== DEFAULT_PEPPER && hashPwWith_(plain, saltId, DEFAULT_PEPPER) === storedHash) {
+    PropertiesService.getScriptProperties().setProperty('PW_PEPPER', DEFAULT_PEPPER);
+    return true;
+  }
+  return false;
 }
 function makeToken_(sub, role) {
   var payload = b64u_(Utilities.newBlob(JSON.stringify({ s: sub, r: role, e: Date.now() + TOKEN_TTL_HOURS * 3600000 })).getBytes());
@@ -492,7 +504,7 @@ function aLogin_(b) {
   // 1. Cek Pengelola Utama / Guru (mendukung ekuivalensi titik Gmail untuk backuptugas.mansamuba@gmail.com)
   var g = readAll_('Guru').filter(function (x) { return sameEmail_(x.email, identifier); })[0];
   if (g) {
-    if (!bool_(g.active) || g.passwordHash !== hashPw_(pw, g.id)) { th.hit(); fail_('Email atau kata sandi pengelola salah.'); }
+    if (!bool_(g.active) || !verifyPw_(pw, g.id, g.passwordHash)) { th.hit(); fail_('Email atau kata sandi pengelola salah.'); }
     th.clear();
     return { ok: true, token: makeToken_(g.id, 'guru'), user: { role: 'guru', isPrimaryAdmin: sameEmail_(g.email, PRIMARY_ADMIN_EMAIL) || g.role === 'pengelola_utama', id: g.id, nama: g.nama, email: PRIMARY_ADMIN_EMAIL } };
   }
@@ -505,13 +517,13 @@ function aLogin_(b) {
   // Jika siswa mencoba login memakai Kode Sekali Login pada form login biasa (ID Siswa + Kode Sekali Login)
   if (s && s.accountStatus === 'sekali_login' && norm_(s.oneTimeCodeHash)) {
     var cleanCode = cleanOtp_(pw);
-    if (cleanCode && s.oneTimeCodeHash === hashPw_(cleanCode, s.id + ':OTP')) {
+    if (cleanCode && verifyPw_(cleanCode, s.id + ':OTP', s.oneTimeCodeHash)) {
       th.clear();
       return finishOneTimeLoginSession_(s);
     }
   }
 
-  if (!s || !s.passwordHash || s.passwordHash !== hashPw_(pw, s.id)) { th.hit(); fail_('Email atau kata sandi salah. Bila Anda menggunakan Kode Akses Sekali Login, gunakan tab "Akses Sekali Login".'); }
+  if (!s || !s.passwordHash || !verifyPw_(pw, s.id, s.passwordHash)) { th.hit(); fail_('Email atau kata sandi salah. Bila Anda menggunakan Kode Akses Sekali Login, gunakan tab "Akses Sekali Login".'); }
   th.clear();
   if (s.accountStatus === 'menunggu') fail_('Pendaftaran Anda menunggu persetujuan pengelola.');
   if (s.accountStatus === 'ditolak') fail_('Pendaftaran ditolak' + (s.rejectReason ? ': ' + s.rejectReason : '') + '. Hubungi pengelola.');
@@ -535,7 +547,7 @@ function aOneTimeLogin_(b) {
   } else {
     // Izinkan pencarian langsung menggunakan kode unik
     s = readAll_('Siswa').filter(function (x) {
-      return x.accountStatus === 'sekali_login' && norm_(x.oneTimeCodeHash) && x.oneTimeCodeHash === hashPw_(rawCode, x.id + ':OTP');
+      return x.accountStatus === 'sekali_login' && norm_(x.oneTimeCodeHash) && verifyPw_(rawCode, x.id + ':OTP', x.oneTimeCodeHash);
     })[0] || null;
   }
 
@@ -547,7 +559,7 @@ function aOneTimeLogin_(b) {
     th.hit();
     fail_('Siswa ini tidak memiliki Kode Akses Sekali Login aktif. Silakan masuk dengan Email & Sandi atau hubungi Pengelola Utama (' + PRIMARY_ADMIN_EMAIL + ').');
   }
-  if (s.oneTimeCodeHash !== hashPw_(rawCode, s.id + ':OTP')) {
+  if (!verifyPw_(rawCode, s.id + ':OTP', s.oneTimeCodeHash)) {
     th.hit();
     fail_('Kode Akses Sekali Login salah. Periksa kembali huruf/angka kode Anda.');
   }

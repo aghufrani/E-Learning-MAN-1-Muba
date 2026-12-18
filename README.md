@@ -5,14 +5,7 @@ Sistem E-Learning terpadu berbasis **Satu Data** untuk mata pelajaran **Akidah A
 ---
 
 ## 1. Pengelola Utama & Pengirim Email Otomatis
-
-| Peran | Email Login | Kata Sandi Default | Hak Akses |
-| :--- | :--- | :--- | :--- |
-| **Pengelola Utama & Pengirim Email** | `backuptugas.mansamuba@gmail.com` | `Mansamuba2026!` | Generator Akses Sekali Login (per kelas / per siswa + cetak kartu), pengiriman email backup data diri siswa, approval & ubah email, migrasi kenaikan jenjang/pindah kelas, pengelolaan 37 modul ATP & 1.480 soal |
-| **Akun Uji Coba Siswa (X / XI / XII)** | `uji.xa@mansamuba.id` / `uji.xia@mansamuba.id` / `uji.xiia@mansamuba.id` | `Siswa2026!` | Uji coba langsung ruang belajar siswa |
-
-*(Catatan: Sistem mengenali ekuivalensi titik Gmail sehingga `backuptugas.mansamuba@gmail.com` maupun `backuptugasmansamuba@gmail.com` langsung masuk sebagai Pengelola Utama).*
-
+RAHASIA
 ---
 
 ## 2. Alur Akses Sekali Login (420 Siswa Kelas X, XI, XII — Rombel A, B, C, D)

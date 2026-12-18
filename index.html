@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LMS Akidah Akhlak & Fikih — MAN 1 Musi Banyuasin (Satu Data Ganjil & Genap)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP NAVBAR -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-700 to-teal-900 flex flex-col items-center justify-center text-white font-extrabold text-xs shadow-sm leading-none">
+          <span>MAN 1</span>
+          <span class="text-[9px] font-semibold text-emerald-200 mt-0.5">MUBA</span>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 id="navPortalTitle" class="font-extrabold text-slate-900 text-base sm:text-lg leading-tight">
+              LMS Akidah Akhlak & Fikih
+            </h1>
+            <span id="navSemesterBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              TP 2026/2027
+            </span>
+            <span id="connectionBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+              Pratinjau Lokal
+            </span>
+          </div>
+          <p id="navSchoolSubtitle" class="text-xs text-slate-500">
+            MAN 1 Musi Banyuasin (NPSN 10648929) • Sekayu, Sumatera Selatan
+          </p>
+        </div>
+      </div>
+
+      <!-- Right Controls -->
+      <div class="flex items-center gap-2 sm:gap-2.5">
+        <button
+          id="btnQuickConnect"
+          type="button"
+          class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition flex items-center gap-1.5"
+          title="Pengaturan Koneksi Database Google Sheets & AI"
+        >
+          <span class="w-2 h-2 rounded-full bg-amber-500" id="connDot"></span>
+          <span class="hidden sm:inline">Koneksi Cloud & AI</span>
+          <span class="sm:hidden">Cloud</span>
+        </button>
+
+        <div id="navUserBox" class="hidden items-center gap-2.5 pl-2 border-l border-slate-200">
+          <div class="text-right hidden md:block">
+            <p id="navUserName" class="text-xs font-bold text-slate-800 leading-tight"></p>
+            <p id="navUserRole" class="text-[11px] text-slate-500"></p>
+          </div>
+          <button
+            id="btnLogout"
+            type="button"
+            class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+          >
+            Keluar
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main id="appRoot" class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+    <!-- Dirender oleh js/app.js -->
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="bg-white border-t border-slate-200 py-4 mt-auto">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2">
+      <div>
+        <strong>MAN 1 Musi Banyuasin</strong> (NPSN 10648929 • Akreditasi A) — Jl. Kol. Wahid Udin No. 570, Sekayu
+      </div>
+      <div id="footerCurriculumInfo">
+        Kurikulum Merdeka Madrasah (KMA 1503/2025 & Buku Erlangga) • Satu Data Terintegrasi
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL OVERLAY -->
+  <div id="modalOverlay" class="fixed inset-0 bg-slate-900/55 backdrop-blur-sm z-40 hidden items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div id="modalContent" class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] overflow-y-auto"></div>
+  </div>
+
+  <!-- AI / PROCESSING LOADER -->
+  <div id="aiLoadingOverlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 max-w-md w-full text-center border border-emerald-100">
+      <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center text-white shadow-lg ai-pulse">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z" />
+        </svg>
+      </div>
+      <h3 id="aiLoadingTitle" class="text-lg font-bold text-slate-900 mb-1">Memproses Data...</h3>
+      <p id="aiLoadingDesc" class="text-sm text-slate-600 leading-relaxed">Mohon tunggu sebentar.</p>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/seedData.js"></script>
+  <script src="js/demoStore.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/omrEngine.js"></script>
+  <script src="js/omrScanner.js"></script>
+  <script src="js/omrUi.js"></script>
+  <script src="js/analisisReport.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

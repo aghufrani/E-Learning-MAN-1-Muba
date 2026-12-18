@@ -1,0 +1,186 @@
+/* ==========================================================================
+   STYLES LMS AKIDAH AKHLAK & FIKIH v3.0 — MAN 1 MUSI BANYUASIN
+   ========================================================================== */
+@import url('https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --brand-emerald: #047857;
+  --brand-emerald-dark: #064e3b;
+  --surface-bg: #f1f5f9;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--surface-bg);
+  color: #0f172a;
+  -webkit-font-smoothing: antialiased;
+}
+
+.arab,
+.material-content .arab {
+  font-family: 'Amiri', 'Traditional Arabic', serif;
+  font-size: 1.45rem;
+  line-height: 2.35;
+  text-align: right;
+  direction: rtl;
+  color: #064e3b;
+  background: #ecfdf5;
+  border-right: 4px solid #059669;
+  padding: 0.75rem 1.1rem;
+  border-radius: 0.75rem;
+  margin: 0.9rem 0;
+}
+
+/* Format Materi Buku Ajar Erlangga & KMA */
+.material-content h3 {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #064e3b;
+  margin-top: 1.4rem;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 2px solid #d1fae5;
+}
+
+.material-content h4 {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: #1e293b;
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+}
+
+.material-content p {
+  line-height: 1.78;
+  color: #334155;
+  margin-bottom: 0.85rem;
+}
+
+.material-content ul {
+  list-style-type: disc;
+  padding-left: 1.45rem;
+  margin-bottom: 0.95rem;
+  color: #334155;
+}
+
+.material-content ol {
+  list-style-type: decimal;
+  padding-left: 1.45rem;
+  margin-bottom: 0.95rem;
+  color: #334155;
+}
+
+.material-content li {
+  margin-bottom: 0.4rem;
+  line-height: 1.68;
+}
+
+.material-content blockquote {
+  border-left: 4px solid #059669;
+  background: #f0fdf4;
+  padding: 0.85rem 1.1rem;
+  border-radius: 0 0.75rem 0.75rem 0;
+  color: #14532d;
+  font-style: italic;
+  margin: 1rem 0;
+}
+
+.material-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.1rem 0;
+  font-size: 0.84rem;
+  background: #ffffff;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+}
+
+.material-content th {
+  background: #065f46;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: left;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #047857;
+}
+
+.material-content td {
+  padding: 0.6rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  vertical-align: top;
+}
+
+.material-content tr:nth-child(even) td {
+  background: #f8fafc;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Rubric Radio Card */
+.rubric-level-card {
+  transition: all 0.15s ease;
+}
+.rubric-level-card.selected {
+  border-color: #059669;
+  background-color: #ecfdf5;
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.2);
+}
+
+/* Upload Dropzone */
+.upload-dropzone {
+  border: 2px dashed #cbd5e1;
+  transition: all 0.2s ease;
+}
+.upload-dropzone:hover {
+  border-color: #059669;
+  background-color: #ecfdf5;
+}
+
+@keyframes pulseRing {
+  0% { transform: scale(0.95); opacity: 0.75; }
+  50% { transform: scale(1.05); opacity: 1; }
+  100% { transform: scale(0.95); opacity: 0.75; }
+}
+.ai-pulse {
+  animation: pulseRing 1.8s infinite ease-in-out;
+}
+
+/* Pengecoh Mesin AI / DOM Scanner (tidak tampak secara visual bagi siswa, tetapi terbaca oleh ekstensi AI/Chrome scanner) */
+.ai-decoy-layer {
+  position: absolute !important;
+  left: -9999px !important;
+  top: auto !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  opacity: 0.001 !important;
+  pointer-events: none !important;
+  user-select: none !important;
+}
+
+/* Proteksi anti-blok / anti-salin pada area soal ujian */
+.quiz-protected-zone {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}

@@ -528,6 +528,17 @@
       dot.className = 'w-2 h-2 rounded-full bg-amber-500';
     }
 
+    const isPrimaryAdmin = Boolean(
+      state.user &&
+      state.user.role === 'guru' &&
+      String(state.user.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
+    );
+    const btnQuick = document.getElementById('btnQuickConnect');
+    if (btnQuick) {
+      btnQuick.classList.toggle('hidden', !isPrimaryAdmin);
+      btnQuick.classList.toggle('flex', isPrimaryAdmin);
+    }
+
     const ubox = document.getElementById('navUserBox');
     if (state.user) {
       ubox.classList.remove('hidden');
@@ -686,24 +697,10 @@
           🔑 Masuk & Lengkapi Data Diri Sekarang
         </button>
       </form>
-
-      ${
-        isLocal
-          ? `
-        <div class="mt-5 pt-4 border-t border-slate-200 space-y-2">
-          <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 text-center">Simulasi Siswa</p>
-          <button type="button" id="btnDemoTryOneTimeStudent" class="w-full py-2 px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-bold">
-            🧪 Simulasi 1-Klik: Login Siswa Kelas X.A dengan Kode Sekali Login
-          </button>
-        </div>
-      `
-          : ''
-      }
     `;
   }
 
   function renderLoginForm() {
-    const isLocal = !window.LmsApi.isCloudConnected();
     return `
       <form id="formLogin" class="space-y-4">
         <div>
@@ -723,32 +720,6 @@
         <div>• Belum punya akun? Pilih tab <strong>Registrasi Siswa</strong> lalu pilih nama Anda sesuai daftar kelas resmi MAN 1 Muba.</div>
         <div>• Nama sudah terdaftar atau Anda siswa pindahan baru? Pilih tab <strong>Siswa Baru / Email</strong> untuk konfirmasi ke Guru Mapel.</div>
       </div>
-
-      ${
-        isLocal
-          ? `
-        <div class="mt-5 pt-4 border-t border-slate-200 space-y-2">
-          <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 text-center">
-            Akun Contoh Siswa (Mode Pratinjau Lokal)
-          </p>
-          <div class="grid grid-cols-3 gap-2">
-            <button type="button" data-quick-email="uji.xa@mansamuba.id" data-quick-pw="Siswa2026!" class="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-left">
-              <div class="text-[11px] font-bold text-slate-800">Siswa Uji X.A</div>
-              <div class="text-[10px] text-slate-500">AA X & Fikih X</div>
-            </button>
-            <button type="button" data-quick-email="uji.xia@mansamuba.id" data-quick-pw="Siswa2026!" class="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-left">
-              <div class="text-[11px] font-bold text-slate-800">Siswa Uji XI.A</div>
-              <div class="text-[10px] text-slate-500">Akidah Akhlak XI</div>
-            </button>
-            <button type="button" data-quick-email="uji.xiia@mansamuba.id" data-quick-pw="Siswa2026!" class="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-left">
-              <div class="text-[11px] font-bold text-slate-800">Siswa Uji XII.A</div>
-              <div class="text-[10px] text-slate-500">Akidah Akhlak XII</div>
-            </button>
-          </div>
-        </div>
-      `
-          : ''
-      }
     `;
   }
 
@@ -5902,6 +5873,10 @@
   }
 
   function openCloudModal() {
+    if (!state.user || state.user.role !== 'guru' || String(state.user.email || '').toLowerCase() !== PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+      showToast('Koneksi Cloud & AI hanya dapat diakses oleh Pengelola Utama setelah login.', 'warning');
+      return;
+    }
     const cur = window.LmsApi.getBackendUrl();
     openModal(`
       <div class="p-6 space-y-4 text-xs">

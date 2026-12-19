@@ -943,16 +943,16 @@
     return `
       <div class="space-y-5 text-xs">
         <!-- Header Banner -->
-        <div class="bg-gradient-to-r from-indigo-900 via-slate-900 to-emerald-900 text-white rounded-2xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="bg-gradient-to-r from-indigo-900 via-slate-900 to-emerald-900 text-white rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div class="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-indigo-100">
               📈 Standar Dokumen Supervisi Madrasah • 3 Sheet Otomatis: Analisis • Remedial • Pengayaan
             </div>
-            <h3 class="text-lg sm:text-xl font-extrabold mt-1">Generator Laporan Analisis Penilaian, Remedial &amp; Pengayaan (.XLSX)</h3>
-            <p class="text-xs text-slate-200 mt-0.5">Buat laporan Excel siap cetak lengkap dengan rumus hidup Excel, daya serap per nomor soal, daftar remedial/pengayaan, serta tanda tangan Kepala Madrasah &amp; Guru Mapel.</p>
+            <h3 class="text-lg sm:text-xl font-extrabold mt-1.5">Generator Laporan Analisis Penilaian, Remedial &amp; Pengayaan (.XLSX)</h3>
+            <p class="text-xs text-slate-200 mt-1 leading-relaxed">Buat laporan Excel siap cetak lengkap dengan rumus hidup Excel, daya serap per nomor soal, daftar remedial/pengayaan, serta tanda tangan Kepala Madrasah &amp; Guru Mapel.</p>
           </div>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" id="btnArExportNow" class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-extrabold text-xs sm:text-sm shadow-lg">
+          <div class="flex flex-wrap gap-2.5 shrink-0">
+            <button type="button" id="btnArExportNow" class="min-h-[44px] px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-extrabold text-xs sm:text-sm shadow-lg inline-flex items-center gap-2 transition">
               ⬇ Download Laporan Excel (.XLSX)
             </button>
           </div>
@@ -994,14 +994,12 @@
 
               <!-- Pilihan Kelas Fleksibel -->
               <div>
-                <div class="flex flex-wrap items-center justify-between gap-1 mb-1.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <span class="font-bold text-slate-700">Kelas yang Dibuatkan Laporan (${arState.selectedClasses.length} kelas dipilih):</span>
-                  <div class="flex gap-1.5 text-[11px]">
-                    <button type="button" id="btnArClsExam" class="text-indigo-700 font-bold hover:underline">Kelas Paket</button>
-                    <span>•</span>
-                    <button type="button" id="btnArClsAll" class="text-emerald-700 font-bold hover:underline">Semua Kelas</button>
-                    <span>•</span>
-                    <button type="button" id="btnArClsClear" class="text-slate-500 font-bold hover:underline">Reset</button>
+                  <div class="flex flex-wrap gap-1.5 text-[11px]">
+                    <button type="button" id="btnArClsExam" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-indigo-700 font-bold transition">Kelas Paket</button>
+                    <button type="button" id="btnArClsAll" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-emerald-700 font-bold transition">Semua Kelas</button>
+                    <button type="button" id="btnArClsClear" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold transition">Reset</button>
                   </div>
                 </div>
                 <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-2.5 rounded-xl bg-slate-50 border border-slate-200">
@@ -1161,15 +1159,15 @@
             </div>
 
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2.5 bg-slate-50">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button type="button" data-ar-sheet="analisis" class="px-3 py-1.5 rounded-xl font-extrabold ${arState.previewSheet === 'analisis' ? 'bg-indigo-700 text-white' : 'bg-white border text-slate-700'}">Sheet 1: Analisis (${previewDs.rows.length})</button>
-                  <button type="button" data-ar-sheet="remedial" class="px-3 py-1.5 rounded-xl font-extrabold ${arState.previewSheet === 'remedial' ? 'bg-amber-600 text-white' : 'bg-white border text-slate-700'}">Sheet 2: Remedial (${previewDs.remedialRows.length})</button>
-                  <button type="button" data-ar-sheet="pengayaan" class="px-3 py-1.5 rounded-xl font-extrabold ${arState.previewSheet === 'pengayaan' ? 'bg-emerald-700 text-white' : 'bg-white border text-slate-700'}">Sheet 3: Pengayaan (${previewDs.pengayaanRows.length})</button>
+              <div class="p-4 border-b flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" data-ar-sheet="analisis" class="min-h-[38px] px-3.5 py-2 rounded-xl font-extrabold text-xs transition ${arState.previewSheet === 'analisis' ? 'bg-indigo-700 text-white shadow-sm' : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'}">Sheet 1: Analisis (${previewDs.rows.length})</button>
+                  <button type="button" data-ar-sheet="remedial" class="min-h-[38px] px-3.5 py-2 rounded-xl font-extrabold text-xs transition ${arState.previewSheet === 'remedial' ? 'bg-amber-600 text-white shadow-sm' : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'}">Sheet 2: Remedial (${previewDs.remedialRows.length})</button>
+                  <button type="button" data-ar-sheet="pengayaan" class="min-h-[38px] px-3.5 py-2 rounded-xl font-extrabold text-xs transition ${arState.previewSheet === 'pengayaan' ? 'bg-emerald-700 text-white shadow-sm' : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'}">Sheet 3: Pengayaan (${previewDs.pengayaanRows.length})</button>
                 </div>
                 <div class="flex items-center gap-2">
                   <span class="text-[11px] font-bold text-slate-500">Pratinjau Kelas:</span>
-                  <select id="arPreviewKelas" class="px-2.5 py-1.5 rounded-xl border bg-white font-extrabold">
+                  <select id="arPreviewKelas" class="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-extrabold text-xs">
                     ${arState.selectedClasses.map((k) => `<option value="${esc(k)}" ${arState.previewKelas === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
                     ${arState.selectedClasses.length > 1 ? `<option value="__ALL_SELECTED__" ${arState.previewKelas === '__ALL_SELECTED__' ? 'selected' : ''}>Gabungan (${arState.selectedClasses.length} Kelas)</option>` : ''}
                   </select>

@@ -1,16 +1,28 @@
 /**
- * WEB OMR SCANNER ENGINE v1.0 — MAN 1 MUSI BANYUASIN
- * Pipeline Computer Vision & OMR murni di browser (Camera getUserMedia & Upload Foto):
- * 1. Auto-Split 2 LJK dalam 1 Lembar A4 Landscape Utuh atau 1 LJK Potongan
- * 2. Deteksi 4 Fiducial Sudut (Finder Pattern Black-White-Black) + Fallback Koreksi Manual
- * 3. Koreksi Perspektif & Rotasi via Solusi Homografi 3x3 (DLT + Eliminasi Gauss) + Bilinear Warp
- * 4. Pembacaan QR Code Identitas Sesi (jsQR)
- * 5. Pembacaan OMR Roll No (2 digit) & Matriks 5x5 ABCDE x PQRST (Kode P-S + Jawaban T)
- * 6. Crop Otomatis Area Jawaban Isian Singkat + Overlay Debug Visual
+ * WEB OMR SCANNER ENGINE v2.0 (OpenCV.js WebAssembly + Native Homography Fallback) — MAN 1 MUSI BANYUASIN
+ * Pipeline Computer Vision & OMR Real-Time murni di browser (Serverless Client-Side):
+ * 1. Real-Time <video> stream (kamera belakang) + <canvas> tersembunyi + Live HUD Overlay Stabilizer
+ * 2. OpenCV.js (Grayscale -> Blur -> Adaptive Threshold -> findContours 4 Fiducials -> getPerspectiveTransform & warpPerspective)
+ *    dengan fallback otomatis ke mesin DLT Homografi 3x3 internal bila WASM OpenCV sedang memuat / offline
+ * 3. Auto-Split 2 LJK dalam 1 Lembar A4 Landscape Utuh atau 1 LJK Potongan
+ * 4. Kepadatan Piksel Hitam (Adaptive Threshold Integral Image) pada Matriks Kode Unik (A-E x P-S) & Jawaban (T)
+ * 5. Fleksibilitas QR Code Lintas-Ujian (jsQR): LJK Universal maupun LJK cetak ujian lama otomatis dikenali
+ *    geometri slotnya dan dinilai menggunakan kunci ujian baru yang sedang aktif tanpa perlu cetak LJK baru
+ * 6. Pemotongan (Crop) Kotak Isian Singkat ke Base64 PNG + Pengiriman fetch() ke Google Apps Script (Sheet "Nilai_OMR" & Drive)
  */
 (function () {
   const RECT_W = 892;  // Exact match dengan FID_W di OmrEngine
   const RECT_H = 1306; // Exact match dengan FID_H di OmrEngine
+
+  function isOpenCvReady() {
+    return Boolean(
+      window.cv &&
+      typeof window.cv.Mat === 'function' &&
+      typeof window.cv.findContours === 'function' &&
+      typeof window.cv.getPerspectiveTransform === 'function' &&
+      typeof window.cv.warpPerspective === 'function'
+    );
+  }
 
   /* ===================== UTIL GRAYSCALE & THRESHOLD ===================== */
   function toGrayscale(imageData) {
@@ -158,7 +170,163 @@
       br: br ? { x: br.x * inv, y: br.y * inv } : { x: canvas.width - marginX, y: canvas.height - marginY },
       bl: bl ? { x: bl.x * inv, y: bl.y * inv } : { x: marginX, y: canvas.height - marginY }
     };
-    return { corners, autoDetected: autoOk, foundCount: [tl, tr, br, bl].filter(Boolean).length };
+    return { corners, autoDetected: autoOk, foundCount: [tl, tr, br, bl].filter(Boolean).length, engine: 'native' };
+  }
+
+  /* ===================== OPENCV.JS CONTOUR & PERSPECTIVE ENGINE ===================== */
+  function detectFourCornersOpenCV(canvas) {
+    if (!isOpenCvReady()) return detectFourCorners(canvas);
+    const cv = window.cv;
+    const scale = Math.min(1, 900 / Math.max(canvas.width, canvas.height));
+    const dw = Math.max(64, Math.round(canvas.width * scale));
+    const dh = Math.max(64, Math.round(canvas.height * scale));
+    const tmp = document.createElement('canvas');
+    tmp.width = dw;
+    tmp.height = dh;
+    const tctx = tmp.getContext('2d', { willReadFrequently: true });
+    tctx.drawImage(canvas, 0, 0, dw, dh);
+
+    let src = null, gray = null, blurred = null, bin = null, contours = null, hierarchy = null;
+    try {
+      const imgData = tctx.getImageData(0, 0, dw, dh);
+      src = cv.matFromImageData(imgData);
+      gray = new cv.Mat();
+      blurred = new cv.Mat();
+      bin = new cv.Mat();
+      contours = new cv.MatVector();
+      hierarchy = new cv.Mat();
+
+      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
+      cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0, 0, cv.BORDER_DEFAULT);
+      cv.adaptiveThreshold(blurred, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 7);
+      cv.findContours(bin, contours, hierarchy, cv.RETR_TREE, cv.CHAIN_APPROX_SIMPLE);
+
+      const minArea = Math.max(24, dw * dh * 0.00016);
+      const maxArea = dw * dh * 0.022;
+      const qW = dw * 0.40;
+      const qH = dh * 0.34;
+      const best = { tl: null, tr: null, br: null, bl: null };
+      const hData = hierarchy.data32S;
+
+      for (let i = 0; i < contours.size(); i++) {
+        const cnt = contours.get(i);
+        const area = cv.contourArea(cnt);
+        if (area < minArea || area > maxArea) { cnt.delete(); continue; }
+        const rect = cv.boundingRect(cnt);
+        const ratio = rect.width / (rect.height || 1);
+        if (ratio < 0.62 || ratio > 1.58 || rect.width < 8 || rect.height < 8) { cnt.delete(); continue; }
+
+        const peri = cv.arcLength(cnt, true);
+        const approx = new cv.Mat();
+        cv.approxPolyDP(cnt, approx, 0.045 * peri, true);
+        const verts = approx.rows;
+        approx.delete();
+        cnt.delete();
+        if (verts < 4 || verts > 7) continue;
+
+        const cx = rect.x + rect.width / 2;
+        const cy = rect.y + rect.height / 2;
+        const fillRatio = area / (rect.width * rect.height);
+        if (fillRatio < 0.32) continue;
+
+        // Hirarki RETR_TREE: [next, prev, first_child, parent]
+        const childIdx = hData ? hData[i * 4 + 2] : -1;
+        const hasNestedChild = childIdx >= 0;
+        const quadBonus = (verts === 4 ? 2500 : 800) + (hasNestedChild ? 9500 : 1500);
+
+        const consider = (key, inRegion, dist) => {
+          if (!inRegion) return;
+          const sc = quadBonus - dist;
+          if (!best[key] || sc > best[key].score) {
+            best[key] = { x: cx, y: cy, score: sc };
+          }
+        };
+        consider('tl', cx <= qW && cy <= qH, cx + cy);
+        consider('tr', cx >= dw - qW && cy <= qH, (dw - cx) + cy);
+        consider('br', cx >= dw - qW && cy >= dh - qH, (dw - cx) + (dh - cy));
+        consider('bl', cx <= qW && cy >= dh - qH, cx + (dh - cy));
+      }
+
+      const foundCount = ['tl', 'tr', 'br', 'bl'].filter((k) => Boolean(best[k])).length;
+      if (foundCount < 4) {
+        // Gabungkan hasil OpenCV dengan detektor komponen native agar ekstra tangguh di segala pencahayaan
+        const fallback = detectFourCorners(canvas);
+        if (fallback.foundCount >= foundCount) {
+          return { ...fallback, engine: isOpenCvReady() ? 'opencv+native' : 'native' };
+        }
+      }
+
+      const inv = 1 / scale;
+      const marginX = canvas.width * 0.054;
+      const marginY = canvas.height * 0.038;
+      return {
+        corners: {
+          tl: best.tl ? { x: best.tl.x * inv, y: best.tl.y * inv } : { x: marginX, y: marginY },
+          tr: best.tr ? { x: best.tr.x * inv, y: best.tr.y * inv } : { x: canvas.width - marginX, y: marginY },
+          br: best.br ? { x: best.br.x * inv, y: best.br.y * inv } : { x: canvas.width - marginX, y: canvas.height - marginY },
+          bl: best.bl ? { x: best.bl.x * inv, y: best.bl.y * inv } : { x: marginX, y: canvas.height - marginY }
+        },
+        autoDetected: foundCount === 4,
+        foundCount,
+        engine: 'opencv'
+      };
+    } catch (err) {
+      return detectFourCorners(canvas);
+    } finally {
+      if (src) src.delete();
+      if (gray) gray.delete();
+      if (blurred) blurred.delete();
+      if (bin) bin.delete();
+      if (contours) contours.delete();
+      if (hierarchy) hierarchy.delete();
+    }
+  }
+
+  function warpPerspectiveOpenCV(srcCanvas, corners) {
+    if (!isOpenCvReady()) return warpRectifiedCanvas(srcCanvas, corners);
+    const cv = window.cv;
+    let srcMat = null, dstMat = null, srcTri = null, dstTri = null, M = null;
+    try {
+      const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+      const srcImg = sctx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+      srcMat = cv.matFromImageData(srcImg);
+      dstMat = new cv.Mat();
+      srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        corners.tl.x, corners.tl.y,
+        corners.tr.x, corners.tr.y,
+        corners.br.x, corners.br.y,
+        corners.bl.x, corners.bl.y
+      ]);
+      dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        0, 0,
+        RECT_W - 1, 0,
+        RECT_W - 1, RECT_H - 1,
+        0, RECT_H - 1
+      ]);
+      M = cv.getPerspectiveTransform(srcTri, dstTri);
+      cv.warpPerspective(
+        srcMat,
+        dstMat,
+        M,
+        new cv.Size(RECT_W, RECT_H),
+        cv.INTER_LINEAR,
+        cv.BORDER_CONSTANT,
+        new cv.Scalar(255, 255, 255, 255)
+      );
+      const dstCanvas = document.createElement('canvas');
+      dstCanvas.width = RECT_W;
+      dstCanvas.height = RECT_H;
+      cv.imshow(dstCanvas, dstMat);
+      return dstCanvas;
+    } catch (err) {
+      return warpRectifiedCanvas(srcCanvas, corners);
+    } finally {
+      if (srcMat) srcMat.delete();
+      if (dstMat) dstMat.delete();
+      if (srcTri) srcTri.delete();
+      if (dstTri) dstTri.delete();
+      if (M) M.delete();
+    }
   }
 
   /* ===================== HOMOGRAFI 3x3 & BILINEAR WARP ===================== */
@@ -278,15 +446,66 @@
     const raw = String(str || '').trim();
     const parts = raw.split('|');
     if (parts[0] === 'MAN1OMR') {
+      const exTok = parts[1] || '';
+      const isUniversal = !exTok || exTok === 'UNIVERSAL' || exTok === 'DRAFT';
       const k = parts[2] || '';
-      return { raw, examId: parts[1] || '', kelas: (k === 'ALL' || k === 'OMR') ? '' : k, halfIdx: Number(parts[3] || 1) };
+      const halfIdx = Number(parts[3] || 1);
+      const geoTok = parts[4] || '';
+      const geoMatch = /^S(\d+)I(\d+)$/i.exec(geoTok);
+      return {
+        raw,
+        examId: isUniversal ? '' : exTok,
+        isUniversal,
+        kelas: (k === 'ALL' || k === 'OMR') ? '' : k,
+        halfIdx,
+        pgPgkSlots: geoMatch ? Number(geoMatch[1]) : 0,
+        isianSlots: geoMatch ? Number(geoMatch[2]) : -1,
+        version: parts[5] || 'V2'
+      };
     }
-    return { raw, examId: '', kelas: '', halfIdx: 1 };
+    return { raw, examId: '', isUniversal: true, kelas: '', halfIdx: 1, pgPgkSlots: 0, isianSlots: -1, version: '' };
   }
 
-  /* ===================== PEMBACAAN BUBBLE OMR ===================== */
-  function sampleBubbleFill(gray, w, h, cx, cy, r) {
-    // Sampling inti lingkaran (0.68 * r) agar tepi garis cetak lingkaran tidak ikut terbaca sebagai arsiran
+  /* ===================== ADAPTIVE THRESHOLD PIXEL DENSITY MAP ===================== */
+  function buildIntegralGray(gray, w, h) {
+    const stride = w + 1;
+    const integ = new Uint32Array(stride * (h + 1));
+    for (let y = 1; y <= h; y++) {
+      let rowSum = 0;
+      const gOff = (y - 1) * w;
+      const iOff = y * stride;
+      const pOff = (y - 1) * stride;
+      for (let x = 1; x <= w; x++) {
+        rowSum += gray[gOff + (x - 1)];
+        integ[iOff + x] = integ[pOff + x] + rowSum;
+      }
+    }
+    return { integ, stride, w, h };
+  }
+
+  function buildAdaptiveBinary(gray, w, h) {
+    const { integ, stride } = buildIntegralGray(gray, w, h);
+    const bin = new Uint8Array(w * h);
+    const winHalf = 14;
+    const cOffset = 18;
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - winHalf);
+      const y1 = Math.min(h, y + winHalf + 1);
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - winHalf);
+        const x1 = Math.min(w, x + winHalf + 1);
+        const area = (x1 - x0) * (y1 - y0);
+        const sum = integ[y1 * stride + x1] - integ[y0 * stride + x1] - integ[y1 * stride + x0] + integ[y0 * stride + x0];
+        const localThresh = (sum / area) - cOffset;
+        bin[y * w + x] = gray[y * w + x] < localThresh ? 1 : 0;
+      }
+    }
+    return bin;
+  }
+
+  /* ===================== PEMBACAAN BUBBLE OMR (ADAPTIVE DENSITY + LUMINANCE) ===================== */
+  function sampleBubbleFill(gray, w, h, cx, cy, r, adaptiveBin) {
+    // Sampling inti lingkaran (0.68 * r) agar garis tepi lingkaran cetak tidak ikut terhitung sebagai arsiran
     const innerR = Math.max(2.5, r * 0.68);
     const r2 = innerR * innerR;
     const x0 = Math.max(0, Math.floor(cx - innerR));
@@ -294,26 +513,31 @@
     const y0 = Math.max(0, Math.floor(cy - innerR));
     const y1 = Math.min(h - 1, Math.ceil(cy + innerR));
 
-    // Estimasi warna kertas lokal di sekitar area bubble
-    let sumLum = 0, cnt = 0;
+    let sumLum = 0, darkHits = 0, cnt = 0;
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const dx = x - cx, dy = y - cy;
         if (dx * dx + dy * dy <= r2) {
-          sumLum += gray[y * w + x];
+          const idx = y * w + x;
+          sumLum += gray[idx];
+          if (adaptiveBin && adaptiveBin[idx]) darkHits++;
           cnt++;
         }
       }
     }
     const meanLum = cnt ? sumLum / cnt : 255;
-    // Skor kegelapan [0..1] (0 = putih bersih, 1 = hitam pekat)
-    return Math.max(0, Math.min(1, (240 - meanLum) / 195));
+    const lumScore = Math.max(0, Math.min(1, (240 - meanLum) / 195));
+    if (!adaptiveBin || !cnt) return lumScore;
+    const densityScore = darkHits / cnt;
+    // Kombinasi kepadatan piksel hitam adaptive threshold (60%) + kontras luminansi (40%)
+    return Math.max(0, Math.min(1, densityScore * 0.58 + lumScore * 0.42));
   }
 
   function readBubblesAndOverlay(rectCanvas, exam, layout) {
     const ctx = rectCanvas.getContext('2d', { willReadFrequently: true });
     const img = ctx.getImageData(0, 0, RECT_W, RECT_H);
     const gray = toGrayscale(img);
+    const adaptiveBin = buildAdaptiveBinary(gray, RECT_W, RECT_H);
 
     // 1. Baca Roll No (2 digit 0-9)
     const rollDigits = [];
@@ -322,7 +546,7 @@
       const scores = colList.map((cell) => {
         const cx = cell.u * RECT_W;
         const cy = cell.v * RECT_H;
-        return { digit: cell.digit, cx, cy, r: cell.r, dark: sampleBubbleFill(gray, RECT_W, RECT_H, cx, cy, cell.r) };
+        return { digit: cell.digit, cx, cy, r: cell.r, dark: sampleBubbleFill(gray, RECT_W, RECT_H, cx, cy, cell.r, adaptiveBin) };
       });
       const sorted = scores.slice().sort((a, b) => b.dark - a.dark);
       const med = sorted[Math.floor(sorted.length / 2)].dark;
@@ -346,7 +570,7 @@
         const scored = cellList.map((cell) => {
           const cx = cell.u * RECT_W;
           const cy = cell.v * RECT_H;
-          return { value: cell.value, label: cell.label, cx, cy, r: cell.r, dark: sampleBubbleFill(gray, RECT_W, RECT_H, cx, cy, cell.r) };
+          return { value: cell.value, label: cell.label, cx, cy, r: cell.r, dark: sampleBubbleFill(gray, RECT_W, RECT_H, cx, cy, cell.r, adaptiveBin) };
         });
         const sorted = scored.slice().sort((a, b) => b.dark - a.dark);
         const med = sorted[Math.floor(sorted.length / 2)].dark;
@@ -383,7 +607,7 @@
           const cell = blk.cells[rLbl][cLbl];
           const cx = cell.u * RECT_W;
           const cy = cell.v * RECT_H;
-          const dark = sampleBubbleFill(gray, RECT_W, RECT_H, cx, cy, cell.r);
+          const dark = sampleBubbleFill(gray, RECT_W, RECT_H, cx, cy, cell.r, adaptiveBin);
           darkGrid[rLbl][cLbl] = { dark, cx, cy, r: cell.r };
           allVals.push(dark);
         });
@@ -452,7 +676,7 @@
     // 3. Hitung nilai menggunakan OmrEngine
     const scoring = window.OmrEngine.scoreOmrSubmission(exam, decodedBlocks, []);
 
-    // 4. Crop bersih area Isian Singkat SEBELUM menggambar overlay debug
+    // 4. Crop bersih area Isian Singkat sebagai PNG Base64 (untuk konversi Utilities.newBlob PNG ke Google Drive)
     let isianCropUrl = '';
     if (layout.isianBox && layout.isianBox.rows > 0) {
       const ib = layout.isianBox;
@@ -463,7 +687,7 @@
       const cCan = document.createElement('canvas');
       cCan.width = cw; cCan.height = ch;
       cCan.getContext('2d').drawImage(rectCanvas, cx0, cy0, cw, ch, 0, 0, cw, ch);
-      isianCropUrl = cCan.toDataURL('image/jpeg', 0.88);
+      isianCropUrl = cCan.toDataURL('image/png');
     }
 
     // 5. Gambar overlay debug visual di atas salinan rectified canvas
@@ -517,22 +741,96 @@
     };
   }
 
+  /* ===================== RESOLUSI GEOMETRI LJK FLEKSIBEL LINTAS-UJIAN ===================== */
+  function resolvePhysicalLayoutForSheet(exam, qr, classCfg, allExams) {
+    const activeLayout = (exam && exam.layout && exam.layout.version === 'omr-layout-v2')
+      ? exam.layout
+      : window.OmrEngine.computeLjkLayout(exam && exam.config, classCfg || (exam && exam.config && exam.config.classOmrConfig));
+
+    if (!qr) {
+      return { layout: activeLayout, qrCompatibility: { mode: 'active', reusedCrossExam: false } };
+    }
+
+    // 1. Jika QR memiliki informasi geometri eksplisit S<slots>I<isian> (LJK Universal maupun LJK v2)
+    if (qr.pgPgkSlots > 0) {
+      const sameGeo = qr.pgPgkSlots === activeLayout.pgPgkSlots && (qr.isianSlots < 0 || qr.isianSlots === activeLayout.isianSlots);
+      const physicalLayout = sameGeo
+        ? activeLayout
+        : window.OmrEngine.computeLjkLayout(
+            {
+              ...((exam && exam.config) || {}),
+              pgPgkSlots: qr.pgPgkSlots,
+              isianSlots: qr.isianSlots >= 0 ? qr.isianSlots : activeLayout.isianSlots
+            },
+            classCfg || (exam && exam.config && exam.config.classOmrConfig)
+          );
+      const isOtherExam = Boolean(qr.examId && exam && exam.id && qr.examId !== exam.id);
+      return {
+        layout: physicalLayout,
+        qrCompatibility: {
+          mode: qr.isUniversal ? 'universal' : (isOtherExam ? 'reused_old_ljk' : 'matched_exam'),
+          reusedCrossExam: qr.isUniversal || isOtherExam,
+          qrExamId: qr.examId || 'UNIVERSAL',
+          physicalSlots: physicalLayout.pgPgkSlots,
+          physicalIsian: physicalLayout.isianSlots
+        }
+      };
+    }
+
+    // 2. Jika LJK adalah cetakan lama (v1 tanpa tag S<slots>I<isian>) dari ujian sebelumnya:
+    //    ambil geometri fisik dari paket ujian lama bila terdaftar, namun TETAP nilai menggunakan kunci ujian aktif!
+    if (qr.examId && exam && qr.examId !== exam.id && Array.isArray(allExams)) {
+      const oldExam = allExams.find((x) => x && x.id === qr.examId);
+      if (oldExam) {
+        const oldLayout = (oldExam.layout && oldExam.layout.version === 'omr-layout-v2')
+          ? oldExam.layout
+          : window.OmrEngine.computeLjkLayout(oldExam.config, classCfg || (oldExam.config && oldExam.config.classOmrConfig));
+        return {
+          layout: oldLayout,
+          qrCompatibility: {
+            mode: 'reused_old_ljk',
+            reusedCrossExam: true,
+            qrExamId: qr.examId,
+            oldExamTitle: oldExam.title || qr.examId,
+            physicalSlots: oldLayout.pgPgkSlots,
+            physicalIsian: oldLayout.isianSlots
+          }
+        };
+      }
+    }
+
+    return {
+      layout: activeLayout,
+      qrCompatibility: {
+        mode: qr.isUniversal ? 'universal' : (qr.examId && exam && qr.examId !== exam.id ? 'reused_old_ljk' : 'matched_exam'),
+        reusedCrossExam: Boolean(qr.isUniversal || (qr.examId && exam && qr.examId !== exam.id)),
+        qrExamId: qr.examId || 'UNIVERSAL',
+        physicalSlots: activeLayout.pgPgkSlots,
+        physicalIsian: activeLayout.isianSlots
+      }
+    };
+  }
+
   /* ===================== API UTAMA SCAN PANEL / A4 UTUH ===================== */
-  function scanSinglePanelCanvas(panelCanvas, exam, customCorners, classCfg) {
-    const layout = (exam && exam.layout && exam.layout.version === 'omr-layout-v2')
+  function scanSinglePanelCanvas(panelCanvas, exam, customCorners, classCfg, allExams) {
+    const baseLayout = (exam && exam.layout && exam.layout.version === 'omr-layout-v2')
       ? exam.layout
       : window.OmrEngine.computeLjkLayout(exam && exam.config, classCfg || (exam && exam.config && exam.config.classOmrConfig));
 
     const det = customCorners
-      ? { corners: customCorners, autoDetected: true, foundCount: 4 }
-      : detectFourCorners(panelCanvas);
+      ? { corners: customCorners, autoDetected: true, foundCount: 4, engine: isOpenCvReady() ? 'opencv' : 'native' }
+      : detectFourCornersOpenCV(panelCanvas);
 
-    const rectCanvas = warpRectifiedCanvas(panelCanvas, det.corners);
-    const qr = decodeQrFromCanvas(rectCanvas, layout);
-    const result = readBubblesAndOverlay(rectCanvas, exam, layout);
+    // Luruskan perspektif kertas LJK menggunakan cv.getPerspectiveTransform & cv.warpPerspective (atau fallback DLT)
+    const rectCanvas = warpPerspectiveOpenCV(panelCanvas, det.corners);
+    const qr = decodeQrFromCanvas(rectCanvas, baseLayout);
+    const resolved = resolvePhysicalLayoutForSheet(exam, qr, classCfg, allExams);
+    const result = readBubblesAndOverlay(rectCanvas, exam, resolved.layout);
 
     return {
       qr,
+      qrCompatibility: resolved.qrCompatibility,
+      cvEngine: det.engine || (isOpenCvReady() ? 'opencv' : 'native'),
       corners: det.corners,
       autoDetected: det.autoDetected,
       foundCount: det.foundCount,
@@ -555,7 +853,7 @@
         {
           panelLabel: 'LJK Tunggal',
           halfIdx: 1,
-          ...scanSinglePanelCanvas(fullCanvas, exam, opts.customCorners || null, opts.classCfg)
+          ...scanSinglePanelCanvas(fullCanvas, exam, opts.customCorners || null, opts.classCfg, opts.allExams)
         }
       ];
     }
@@ -573,9 +871,197 @@
     rightC.getContext('2d').drawImage(fullCanvas, rightX, 0, halfW, fullCanvas.height, 0, 0, halfW, fullCanvas.height);
 
     return [
-      { panelLabel: 'LJK Kiri (Potongan 1)', halfIdx: 1, ...scanSinglePanelCanvas(leftC, exam, null, opts.classCfg) },
-      { panelLabel: 'LJK Kanan (Potongan 2)', halfIdx: 2, ...scanSinglePanelCanvas(rightC, exam, null, opts.classCfg) }
+      { panelLabel: 'LJK Kiri (Potongan 1)', halfIdx: 1, ...scanSinglePanelCanvas(leftC, exam, null, opts.classCfg, opts.allExams) },
+      { panelLabel: 'LJK Kanan (Potongan 2)', halfIdx: 2, ...scanSinglePanelCanvas(rightC, exam, null, opts.classCfg, opts.allExams) }
     ];
+  }
+
+  /* ===================== PENGIRIMAN PAYLOAD REST API KE GOOGLE APPS SCRIPT ===================== */
+  function buildGasNilaiPayload(panel, exam) {
+    const sc = (panel && panel.scoring) || {};
+    const details = Array.isArray(sc.details) ? sc.details : [];
+    const kodeUnikList = details
+      .filter((d) => d && d.code && d.status !== 'kosong')
+      .map((d) => d.code);
+    return {
+      timestamp: new Date().toISOString(),
+      examId: (exam && exam.id) || '',
+      id_kelas: (panel && panel.kelas) || '',
+      id_siswa: (panel && panel.siswaId) || `ABSEN-${(panel && panel.rollNo) || '00'}`,
+      nama_siswa: (panel && panel.studentName) || '',
+      rollNo: (panel && panel.rollNo) || '',
+      kode_unik_soal: kodeUnikList.join('|'),
+      skor_pg: Number(sc.pgScore || 0),
+      skor_pgk: Number(sc.pgkScore || 0),
+      skor_isian: Number(sc.isianScore || 0),
+      skor_akhir: Number(sc.totalScore || 0),
+      json_raw_jawaban: {
+        qr: panel && panel.qr,
+        qrCompatibility: panel && panel.qrCompatibility,
+        decodedBlocks: (panel && panel.decodedBlocks) || [],
+        details,
+        isianReview: (panel && panel.isianReview) || [],
+        duplicates: sc.duplicates || []
+      },
+      base64_crop_isian_singkat: (panel && panel.isianCropUrl) || ''
+    };
+  }
+
+  async function submitNilaiToGas(panel, exam) {
+    const payload = buildGasNilaiPayload(panel, exam);
+    const gasUrl = window.LmsApi && typeof window.LmsApi.getBackendUrl === 'function'
+      ? window.LmsApi.getBackendUrl()
+      : '';
+    if (gasUrl) {
+      const token = window.LmsApi.getToken ? window.LmsApi.getToken() : '';
+      const resp = await fetch(gasUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, token })
+      });
+      if (!resp.ok) throw new Error(`Gagal mengirim ke GAS (HTTP ${resp.status})`);
+      return await resp.json();
+    }
+    if (window.LmsApi && typeof window.LmsApi.callApi === 'function') {
+      return await window.LmsApi.callApi('t_omrSubmitNilai', payload);
+    }
+    throw new Error('Bridge API tidak tersedia.');
+  }
+
+  /* ===================== REAL-TIME LIVE VIDEO STABILIZER & AUTO-SCANNER ===================== */
+  function createRealtimeVideoScanner(opts = {}) {
+    let timerId = null;
+    let prevCorners = null;
+    let stableCount = 0;
+    let cooldownUntil = 0;
+
+    const cornerDist = (a, b) => Math.hypot((a.x || 0) - (b.x || 0), (a.y || 0) - (b.y || 0));
+
+    const drawHud = (overlayCanvas, vw, vh, det, stableFrames, requiredFrames, inCooldown) => {
+      if (!overlayCanvas) return;
+      if (overlayCanvas.width !== vw || overlayCanvas.height !== vh) {
+        overlayCanvas.width = vw;
+        overlayCanvas.height = vh;
+      }
+      const ctx = overlayCanvas.getContext('2d');
+      ctx.clearRect(0, 0, vw, vh);
+      if (!det || !det.corners) return;
+      const c = det.corners;
+      const locked = det.autoDetected;
+      ctx.save();
+      ctx.strokeStyle = inCooldown
+        ? '#10b981'
+        : locked
+        ? (stableFrames >= requiredFrames - 1 ? '#22c55e' : '#38bdf8')
+        : 'rgba(251, 191, 36, 0.75)';
+      ctx.lineWidth = locked ? 4 : 2.5;
+      if (!locked) ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.moveTo(c.tl.x, c.tl.y);
+      ctx.lineTo(c.tr.x, c.tr.y);
+      ctx.lineTo(c.br.x, c.br.y);
+      ctx.lineTo(c.bl.x, c.bl.y);
+      ctx.closePath();
+      ctx.stroke();
+
+      if (locked) {
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.12)';
+        ctx.fill();
+        [c.tl, c.tr, c.br, c.bl].forEach((pt) => {
+          ctx.fillStyle = '#22c55e';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+      ctx.restore();
+    };
+
+    const start = () => {
+      stop();
+      const intervalMs = Number(opts.intervalMs || 160);
+      const requiredStable = Number(opts.requiredStableFrames || 3);
+      timerId = setInterval(() => {
+        const videoEl = typeof opts.getVideoEl === 'function' ? opts.getVideoEl() : opts.videoEl;
+        const procCanvas = typeof opts.getProcCanvas === 'function' ? opts.getProcCanvas() : opts.procCanvas;
+        const overlayCanvas = typeof opts.getOverlayCanvas === 'function' ? opts.getOverlayCanvas() : opts.overlayCanvas;
+        if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight || videoEl.paused) return;
+
+        const vw = videoEl.videoWidth;
+        const vh = videoEl.videoHeight;
+        const pCan = procCanvas || document.createElement('canvas');
+        if (pCan.width !== vw || pCan.height !== vh) {
+          pCan.width = vw;
+          pCan.height = vh;
+        }
+        pCan.getContext('2d', { willReadFrequently: true }).drawImage(videoEl, 0, 0, vw, vh);
+
+        const det = detectFourCornersOpenCV(pCan);
+        const now = Date.now();
+        const inCooldown = now < cooldownUntil;
+        drawHud(overlayCanvas, vw, vh, det, stableCount, requiredStable, inCooldown);
+
+        if (typeof opts.onStatus === 'function') {
+          opts.onStatus({
+            foundCount: det.foundCount,
+            autoDetected: det.autoDetected,
+            engine: det.engine,
+            stableCount,
+            requiredStable,
+            inCooldown
+          });
+        }
+
+        if (!det.autoDetected) {
+          stableCount = 0;
+          prevCorners = null;
+          return;
+        }
+
+        if (inCooldown) return;
+        if (opts.autoCaptureEnabled && !opts.autoCaptureEnabled()) return;
+
+        if (prevCorners) {
+          const maxShift = Math.max(
+            cornerDist(det.corners.tl, prevCorners.tl),
+            cornerDist(det.corners.tr, prevCorners.tr),
+            cornerDist(det.corners.br, prevCorners.br),
+            cornerDist(det.corners.bl, prevCorners.bl)
+          );
+          const tol = Math.max(14, vw * 0.018);
+          if (maxShift <= tol) stableCount++;
+          else stableCount = 1;
+        } else {
+          stableCount = 1;
+        }
+        prevCorners = det.corners;
+
+        if (stableCount >= requiredStable) {
+          stableCount = 0;
+          prevCorners = null;
+          cooldownUntil = Date.now() + Number(opts.cooldownMs || 3600);
+          const snap = document.createElement('canvas');
+          snap.width = vw;
+          snap.height = vh;
+          snap.getContext('2d').drawImage(pCan, 0, 0);
+          if (typeof opts.onStableCapture === 'function') {
+            opts.onStableCapture(snap, det);
+          }
+        }
+      }, intervalMs);
+    };
+
+    const stop = () => {
+      if (timerId) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+      stableCount = 0;
+      prevCorners = null;
+    };
+
+    return { start, stop };
   }
 
   /* ===================== SIMULATOR UJI SCAN LJK NYATA ===================== */
@@ -682,9 +1168,15 @@
   window.OmrScanner = {
     RECT_W,
     RECT_H,
+    isOpenCvReady,
     detectFourCorners,
+    detectFourCornersOpenCV,
+    warpPerspectiveOpenCV,
     scanSinglePanelCanvas,
     scanCanvas,
+    buildGasNilaiPayload,
+    submitNilaiToGas,
+    createRealtimeVideoScanner,
     generateSimulatedFilledLjkCanvas
   };
 })();

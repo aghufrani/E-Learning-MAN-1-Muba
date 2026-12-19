@@ -40,6 +40,7 @@
 
     // Student workspace
     stuNav: 'dashboard', // 'dashboard' | 'profil' | 'modul' | 'latihan'
+    stuSidebarCollapsed: (function () { try { return localStorage.getItem('lms_stu_sidebar_collapsed') === '1'; } catch (e) { return false; } })(),
     semesters: [],
     courses: [],
     modules: [],
@@ -57,10 +58,10 @@
     activePractice: null, // { label, questions, answers: {} }
     lastPracticeResult: null,
 
-    // Teacher workspace
+    // Teacher & Shared Responsive Sidebar workspace
     tTab: 'onetime', // 'onetime' | 'approval' | 'students' | 'migration' | 'modules' | 'omr' | 'analisis' | 'grades' | 'settings'
     tSidebarCollapsed: (function () { try { return localStorage.getItem('lms_t_sidebar_collapsed') === '1'; } catch (e) { return false; } })(),
-    tSidebarMobileOpen: false,
+    sidebarMobileOpen: false,
     tOtpSelectedClasses: [...INITIAL_ABCD_CLASSES],
     tOtpViewKelas: 'X.A',
     tCounts: { total: 0, aktif: 0, sekali_login: 0, menunggu: 0, belum_daftar: 0 },
@@ -417,10 +418,28 @@
   // INIT & SYNC
   // ==========================================================================
   async function initApp() {
+    const btnGlobalSb = document.getElementById('btnGlobalSidebarToggle');
+    if (btnGlobalSb) {
+      btnGlobalSb.addEventListener('click', () => {
+        if (!state.user) return;
+        if (window.innerWidth < 768) {
+          state.sidebarMobileOpen = !state.sidebarMobileOpen;
+        } else if (state.user.role === 'guru') {
+          state.tSidebarCollapsed = !state.tSidebarCollapsed;
+          try { localStorage.setItem('lms_t_sidebar_collapsed', state.tSidebarCollapsed ? '1' : '0'); } catch (e) {}
+        } else {
+          state.stuSidebarCollapsed = !state.stuSidebarCollapsed;
+          try { localStorage.setItem('lms_stu_sidebar_collapsed', state.stuSidebarCollapsed ? '1' : '0'); } catch (e) {}
+        }
+        render();
+      });
+    }
+
     document.getElementById('btnLogout').addEventListener('click', () => {
       saveSession(null, '');
       state.activeQuiz = null;
       state.lastQuizResult = null;
+      state.sidebarMobileOpen = false;
       showToast('Anda telah keluar dari sesi.', 'info');
       render();
     });
@@ -516,27 +535,51 @@
     document.getElementById('navSchoolSubtitle').textContent =
       `${state.info.schoolName || 'MAN 1 Musi Banyuasin'} (NPSN ${state.info.schoolNpsn || '10648929'}) • Sekayu`;
 
-    const connBadge = document.getElementById('connectionBadge');
-    const dot = document.getElementById('connDot');
-    if (window.LmsApi.isCloudConnected()) {
-      connBadge.textContent = 'Live Cloud Satu Data';
-      connBadge.className = 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200';
-      dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
-    } else {
-      connBadge.textContent = 'Pratinjau Lokal (897 Siswa)';
-      connBadge.className = 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200';
-      dot.className = 'w-2 h-2 rounded-full bg-amber-500';
-    }
-
     const isPrimaryAdmin = Boolean(
       state.user &&
       state.user.role === 'guru' &&
       String(state.user.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
     );
+
+    const connBadge = document.getElementById('connectionBadge');
+    const dot = document.getElementById('connDot');
+    const connBaseCls = isPrimaryAdmin
+      ? 'hidden lg:inline-flex items-center shrink-0 whitespace-nowrap text-[10px] font-bold px-2.5 py-0.5 rounded-full '
+      : 'hidden ';
+    if (window.LmsApi.isCloudConnected()) {
+      connBadge.textContent = 'Live Cloud Satu Data';
+      connBadge.className = connBaseCls + 'bg-emerald-100 text-emerald-800 border border-emerald-200';
+      dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+    } else {
+      connBadge.textContent = 'Pratinjau Lokal (897 Siswa)';
+      connBadge.className = connBaseCls + 'bg-amber-100 text-amber-800 border border-amber-200';
+      dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+    }
+
     const btnQuick = document.getElementById('btnQuickConnect');
     if (btnQuick) {
       btnQuick.classList.toggle('hidden', !isPrimaryAdmin);
       btnQuick.classList.toggle('flex', isPrimaryAdmin);
+    }
+
+    const hasSidebar = Boolean(state.user && (state.user.role === 'guru' || !state.user.mustCompleteOnboarding));
+    const isCollapsed = hasSidebar
+      ? (state.user.role === 'guru' ? Boolean(state.tSidebarCollapsed) : Boolean(state.stuSidebarCollapsed))
+      : false;
+
+    const btnGlobalSb = document.getElementById('btnGlobalSidebarToggle');
+    if (btnGlobalSb) {
+      btnGlobalSb.classList.toggle('hidden', !hasSidebar);
+      btnGlobalSb.classList.toggle('inline-flex', hasSidebar);
+      btnGlobalSb.setAttribute('aria-expanded', String(hasSidebar ? (window.innerWidth < 768 ? state.sidebarMobileOpen : !isCollapsed) : false));
+    }
+
+    const shell = document.getElementById('appShell');
+    if (shell) {
+      shell.classList.remove('lms-shell-expanded', 'lms-shell-collapsed');
+      if (hasSidebar) {
+        shell.classList.add(isCollapsed ? 'lms-shell-collapsed' : 'lms-shell-expanded');
+      }
     }
 
     const ubox = document.getElementById('navUserBox');
@@ -580,39 +623,45 @@
   function renderAuthView() {
     const sp = window.LMS_CONFIG.SCHOOL_PROFILE;
     return `
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start py-2 sm:py-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start py-2 sm:py-6">
         <!-- Profil & Konsep Pembelajaran Mandiri MAN 1 Musi Banyuasin -->
         <div class="lg:col-span-6 space-y-5">
-          <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-extrabold">
-            <span>🕌 ${esc(sp.name)} • NPSN ${esc(sp.npsn)} • Akreditasi ${esc(sp.accreditation)}</span>
+          <div class="flex items-center gap-3.5">
+            <img src="assets/logo-man1muba.png" alt="Logo MAN 1 Musi Banyuasin" class="w-14 h-14 object-contain shrink-0 drop-shadow-sm" />
+            <div>
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold">
+                <span>${esc(sp.name)} • NPSN ${esc(sp.npsn)} • Akreditasi ${esc(sp.accreditation)}</span>
+              </div>
+              <div class="text-xs text-slate-500 font-semibold mt-1">Portal Pembelajaran Digital Mandiri Madrasah Aliyah</div>
+            </div>
           </div>
           <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
-            E-Learning <span class="text-emerald-700">Akidah Akhlak</span> (Kelas X–XII) & <span class="text-teal-700">Fikih</span> (Kelas X) Berbasis Kemandirian Berpikir
+            E-Learning <span class="text-emerald-700">Akidah Akhlak</span> (Kelas X–XII) &amp; <span class="text-teal-700">Fikih</span> (Kelas X) Berbasis Kemandirian Berpikir
           </h2>
           <p class="text-slate-600 text-sm leading-relaxed">
-            <em>"${esc(sp.vision)}"</em> — Disusun selaras <strong>Buku Teks Erlangga</strong> & <strong>KMA Terbaru (KMA 1503/2025 & Kepdirjen Pendis 3211/2022)</strong> untuk Semester Ganjil dan Semester Genap dalam satu basis data terpadu.
+            <em>"${esc(sp.vision)}"</em> — Disusun selaras <strong>Buku Teks Erlangga</strong> &amp; <strong>KMA Terbaru (KMA 1503/2025 &amp; Kepdirjen Pendis 3211/2022)</strong> untuk Semester Ganjil dan Semester Genap dalam satu basis data terpadu.
           </p>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="lms-card p-4">
               <div class="text-emerald-800 font-bold text-xs sm:text-sm mb-1">1. Pre-Test Diagnostik (Maks 3x)</div>
-              <p class="text-xs text-slate-500 leading-relaxed">Wajib dikerjakan di awal modul (PG & PG Kompleks) untuk memetakan kesiapan awal dan <strong>tidak memengaruhi nilai akhir</strong>.</p>
+              <p class="text-xs text-slate-500 leading-relaxed">Wajib dikerjakan di awal modul (PG &amp; PG Kompleks) untuk memetakan kesiapan awal dan <strong>tidak memengaruhi nilai akhir</strong>.</p>
             </div>
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <div class="lms-card p-4">
               <div class="text-teal-800 font-bold text-xs sm:text-sm mb-1">2. Rubrik Anti-Ketergantungan AI</div>
-              <p class="text-xs text-slate-500 leading-relaxed">Refleksi & Tugas Mandiri dinilai dengan rubrik kemandirian berpikir, observasi nyata lokal, dan penilaian diri siswa.</p>
+              <p class="text-xs text-slate-500 leading-relaxed">Refleksi &amp; Tugas Mandiri dinilai dengan rubrik kemandirian berpikir, observasi nyata lokal, dan penilaian diri siswa.</p>
             </div>
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <div class="lms-card p-4">
               <div class="text-blue-800 font-bold text-xs sm:text-sm mb-1">3. Tes Akhir Modul 30 Soal</div>
-              <p class="text-xs text-slate-500 leading-relaxed">Evaluasi komprehensif 30 soal setiap akhir modul terintegrasi dengan nilai rubrik & arsip Google Drive.</p>
+              <p class="text-xs text-slate-500 leading-relaxed">Evaluasi komprehensif 30 soal setiap akhir modul terintegrasi dengan nilai rubrik &amp; arsip Google Drive.</p>
             </div>
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <div class="lms-card p-4">
               <div class="text-indigo-800 font-bold text-xs sm:text-sm mb-1">4. Satu Data Resmi 897 Siswa</div>
               <p class="text-xs text-slate-500 leading-relaxed">Registrasi memilih nama resmi madrasah dengan email pribadi unik, persetujuan Guru, dan siap migrasi naik jenjang.</p>
             </div>
           </div>
 
-          <div class="bg-white/80 rounded-xl border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
+          <div class="bg-white/90 rounded-2xl border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
             <div class="font-extrabold text-slate-800">Informasi Madrasah:</div>
             <div>📍 ${esc(sp.address)}</div>
             <div>👤 Kepala Madrasah: <strong>${esc(sp.headmaster)}</strong> • Motto: <em>${esc(sp.motto)}</em></div>
@@ -622,17 +671,17 @@
         <!-- Kartu Login / Registrasi Roster / Hubungi Guru -->
         <div class="lg:col-span-6">
           <div class="bg-white rounded-2xl shadow-xl border border-slate-200 p-5 sm:p-7">
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl mb-5">
-              <button type="button" data-auth-tab="onetime" class="py-2 px-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'onetime' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-slate-100 rounded-xl mb-6">
+              <button type="button" data-auth-tab="onetime" class="min-h-[42px] py-2.5 px-3 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'onetime' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
                 🔑 Sekali Login
               </button>
-              <button type="button" data-auth-tab="login" class="py-2 px-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'login' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+              <button type="button" data-auth-tab="login" class="min-h-[42px] py-2.5 px-3 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'login' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
                 Masuk Email
               </button>
-              <button type="button" data-auth-tab="register" class="py-2 px-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'register' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+              <button type="button" data-auth-tab="register" class="min-h-[42px] py-2.5 px-3 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'register' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
                 Daftar Mandiri
               </button>
-              <button type="button" data-auth-tab="contact" class="py-2 px-2 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'contact' ? 'bg-white text-amber-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+              <button type="button" data-auth-tab="contact" class="min-h-[42px] py-2.5 px-3 text-[11px] sm:text-xs font-extrabold rounded-lg transition ${state.authTab === 'contact' ? 'bg-white text-amber-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
                 Bantuan Email
               </button>
             </div>
@@ -1424,6 +1473,8 @@
       { id: 'latihan', icon: '🎯', label: 'Latihan Mandiri', desc: 'Kapanpun & pembahasan' }
     ];
 
+    const collapsed = Boolean(state.stuSidebarCollapsed);
+
     let bodyHtml = '';
     if (state.stuNav === 'dashboard') bodyHtml = renderStudentDashboardView();
     else if (state.stuNav === 'profil') bodyHtml = renderStudentProfileView();
@@ -1431,60 +1482,120 @@
     else bodyHtml = renderStudentModulesView();
 
     return `
-      <div class="flex flex-col lg:flex-row gap-6 items-start">
-        <!-- SIDEBAR KIRI SISWA -->
-        <aside class="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 space-y-4">
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <!-- Mini Profil Siswa -->
-            <div class="bg-gradient-to-br from-emerald-700 to-teal-900 p-4 text-white">
-              <div class="flex items-center gap-3">
-                <div class="w-11 h-11 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center font-extrabold text-sm shrink-0">
+      <!-- BACKDROP DRAWER MOBILE -->
+      <div id="sidebarBackdrop" class="lms-drawer-backdrop md:hidden ${state.sidebarMobileOpen ? '' : 'hidden'}"></div>
+
+      <!-- SIDEBAR KIRI SISWA (FIXED TOP-64px, EXTENDABLE TITIK 3) -->
+      <aside
+        class="lms-sidebar bg-white border-r border-slate-200/90 flex flex-col justify-between ${collapsed ? 'is-collapsed' : 'is-expanded'} ${state.sidebarMobileOpen ? 'mobile-open' : ''}"
+        aria-label="Menu Navigasi Siswa"
+      >
+        <div class="p-3 space-y-3">
+          <!-- Mini Profil Siswa + Tombol Tutup Mobile / Ciut Desktop -->
+          <div class="rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-900 text-white ${collapsed ? 'p-2.5 flex flex-col items-center gap-2' : 'p-3.5 space-y-3'} shadow-sm">
+            ${
+              collapsed
+                ? `
+                <div title="${esc(u.nama || 'Siswa')} (${esc(u.kelas || '-')})" class="w-11 h-11 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center font-extrabold text-sm">
                   ${esc(initials)}
                 </div>
-                <div class="min-w-0">
-                  <div class="font-extrabold text-sm truncate">${esc(u.nama || 'Siswa')}</div>
-                  <div class="text-[11px] text-emerald-100">Kelas ${esc(u.kelas || '-')} • ${esc(u.id || '')}</div>
-                </div>
-              </div>
-              <div class="mt-3 pt-2.5 border-t border-white/15">
-                <div class="flex items-center justify-between text-[11px] text-emerald-100 mb-1">
-                  <span>Progres Kelulusan</span>
-                  <strong class="text-white">${pctDone}%</strong>
-                </div>
-                <div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
+                <div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden" title="Progres Kelulusan: ${pctDone}%">
                   <div class="h-full bg-emerald-300 rounded-full transition-all" style="width:${pctDone}%"></div>
                 </div>
-              </div>
-            </div>
+              `
+                : `
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center font-extrabold text-xs shrink-0">
+                      ${esc(initials)}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="font-extrabold text-xs sm:text-sm truncate">${esc(u.nama || 'Siswa')}</div>
+                      <div class="text-[11px] text-emerald-100 truncate">Kelas ${esc(u.kelas || '-')} • ${esc(u.id || '')}</div>
+                    </div>
+                  </div>
+                  <button type="button" id="btnCloseMobileSidebar" class="md:hidden w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold flex items-center justify-center shrink-0" aria-label="Tutup Menu">✕</button>
+                  <button type="button" id="btnInlineSidebarToggle" class="hidden md:inline-flex w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white items-center justify-center shrink-0 transition" title="Ciutkan Sidebar ke Mode Ikon">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+                  </button>
+                </div>
+                <div class="pt-2 border-t border-white/15">
+                  <div class="flex items-center justify-between text-[11px] text-emerald-100 mb-1">
+                    <span>Progres Kelulusan</span>
+                    <strong class="text-white">${pctDone}%</strong>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
+                    <div class="h-full bg-emerald-300 rounded-full transition-all" style="width:${pctDone}%"></div>
+                  </div>
+                </div>
+              `
+            }
+          </div>
 
-            <!-- Menu Navigasi Sidebar -->
-            <nav class="p-2.5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1.5">
-              ${navItems
-                .map((item) => {
-                  const active = state.stuNav === item.id;
+          ${
+            collapsed
+              ? `<button type="button" id="btnInlineSidebarToggle" class="hidden md:flex w-11 h-9 mx-auto rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-600 hover:text-emerald-800 items-center justify-center transition" title="Jabarkan Sidebar">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+                </button>`
+              : ''
+          }
+
+          <!-- Menu Navigasi Utama Siswa -->
+          <nav class="space-y-2">
+            ${navItems
+              .map((item) => {
+                const active = state.stuNav === item.id;
+                const tooltip = `${item.label} — ${item.desc}`;
+                if (collapsed) {
                   return `
-                    <button type="button" data-stu-nav="${item.id}" class="w-full text-left px-3 py-2.5 rounded-xl border transition flex items-center gap-2.5 ${
+                    <button
+                      type="button"
+                      data-stu-nav="${item.id}"
+                      title="${esc(tooltip)}"
+                      class="lms-nav-item flex items-center text-lg border ${
+                        active
+                          ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm ring-2 ring-emerald-200'
+                          : 'bg-white text-slate-700 border-transparent hover:bg-slate-100 hover:border-slate-200'
+                      }"
+                    >
+                      <span>${item.icon}</span>
+                    </button>
+                  `;
+                }
+                return `
+                  <button
+                    type="button"
+                    data-stu-nav="${item.id}"
+                    class="lms-nav-item w-full text-left border flex items-center gap-3 ${
                       active
                         ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
                         : 'bg-white text-slate-700 border-transparent hover:bg-slate-50 hover:border-slate-200'
-                    }">
-                      <span class="text-base leading-none">${item.icon}</span>
-                      <div class="min-w-0">
-                        <div class="text-xs font-extrabold truncate">${item.label}</div>
-                        <div class="text-[10px] truncate ${active ? 'text-emerald-100' : 'text-slate-400'}">${item.desc}</div>
-                      </div>
-                    </button>
-                  `;
-                })
-                .join('')}
-            </nav>
-          </div>
-        </aside>
-
-        <!-- KONTEN UTAMA -->
-        <div class="flex-1 min-w-0 w-full">
-          ${bodyHtml}
+                    }"
+                  >
+                    <span class="text-lg leading-none shrink-0">${item.icon}</span>
+                    <div class="min-w-0">
+                      <div class="text-[13px] font-extrabold truncate">${item.label}</div>
+                      <div class="text-[10.5px] truncate ${active ? 'text-emerald-100' : 'text-slate-400'}">${item.desc}</div>
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')}
+          </nav>
         </div>
+
+        ${
+          collapsed
+            ? ''
+            : `<div class="p-3.5 border-t border-slate-100 text-[11px] text-slate-400 text-center">
+                LMS Satu Data • MAN 1 Muba
+              </div>`
+        }
+      </aside>
+
+      <!-- KONTEN UTAMA SISWA -->
+      <div class="w-full min-w-0 space-y-6">
+        ${bodyHtml}
       </div>
     `;
   }
@@ -1522,7 +1633,7 @@
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4 mb-4">
             <div>
-              <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+              <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200">
                 Dashboard Siswa • ${esc(state.info.activeSemester || 'TP 2026/2027')}
               </span>
               <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-2">
@@ -1898,7 +2009,7 @@
         <section class="xl:col-span-8 space-y-5">
           <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <span class="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
+              <span class="inline-block text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200">
                 ${esc(mod.cpRef || 'Kurikulum Merdeka')} • ${esc(mod.bookRef || 'Erlangga')}
               </span>
               <span class="text-xs text-slate-500 font-semibold">⏱ ${esc(mod.duration)} • KKM ${mod.kkm}</span>
@@ -1958,7 +2069,7 @@
             <button type="button" id="btnCancelPractice" class="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 text-xs font-bold">Batal</button>
           </div>
 
-          <div class="sticky top-16 z-20 bg-white/95 backdrop-blur-sm p-3 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between text-xs">
+          <div class="sticky top-[72px] z-20 bg-white/95 backdrop-blur-sm p-3.5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between text-xs">
             <span class="font-extrabold text-slate-800">Terjawab: ${answeredCount} / ${pr.questions.length} Soal</span>
             <span class="text-slate-500">Pilih jawaban terbaik Anda</span>
           </div>
@@ -2016,7 +2127,7 @@
       <div class="space-y-6">
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
           <div class="border-b border-slate-100 pb-3">
-            <span class="text-[11px] font-extrabold uppercase text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
+            <span class="inline-block text-[11px] font-extrabold uppercase tracking-wider text-indigo-700 bg-indigo-50 px-3 py-1 rounded-xl border border-indigo-200">
               Latihan Bebas Kapanpun • Tanpa Batas Percobaan
             </span>
             <h2 class="text-xl font-extrabold text-slate-900 mt-2">🎯 Latihan Mandiri Siswa</h2>
@@ -2456,7 +2567,7 @@
           `
           }
 
-          <div class="sticky top-16 z-20 bg-white/95 backdrop-blur-sm p-3 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="sticky top-[72px] z-20 bg-white/95 backdrop-blur-sm p-3.5 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs">
             <span class="font-extrabold text-slate-800">Soal ${curIdx + 1} / ${qz.questions.length} • Terjawab: ${answeredCount}/${qz.questions.length}</span>
             <div class="flex items-center gap-3">
               <button type="button" id="btnReqFullscreenQuiz" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">⛶ Layar Penuh</button>
@@ -2785,11 +2896,36 @@
   }
 
   function bindStudentEvents() {
+    // Backdrop & Sidebar toggle events
+    const sbBackdrop = document.getElementById('sidebarBackdrop');
+    if (sbBackdrop) {
+      sbBackdrop.addEventListener('click', () => {
+        state.sidebarMobileOpen = false;
+        render();
+      });
+    }
+    const btnCloseMob = document.getElementById('btnCloseMobileSidebar');
+    if (btnCloseMob) {
+      btnCloseMob.addEventListener('click', () => {
+        state.sidebarMobileOpen = false;
+        render();
+      });
+    }
+    const btnInlineSb = document.getElementById('btnInlineSidebarToggle');
+    if (btnInlineSb) {
+      btnInlineSb.addEventListener('click', () => {
+        state.stuSidebarCollapsed = !state.stuSidebarCollapsed;
+        try { localStorage.setItem('lms_stu_sidebar_collapsed', state.stuSidebarCollapsed ? '1' : '0'); } catch (e) {}
+        render();
+      });
+    }
+
     // Sidebar navigation
     document.querySelectorAll('[data-stu-nav]').forEach((b) => {
       b.addEventListener('click', () => {
         state.stuNav = b.getAttribute('data-stu-nav');
         state.activeQuiz = null;
+        state.sidebarMobileOpen = false;
         window.scrollTo({ top: 0, behavior: 'smooth' });
         render();
       });
@@ -3379,133 +3515,137 @@
     const activeNav = navItems.find((n) => n.key === state.tTab) || navItems[0];
 
     return `
-      <div class="flex flex-col md:flex-row gap-5 items-start">
-        <!-- TOMBOL MENU MOBILE -->
-        <div class="w-full md:hidden flex items-center justify-between bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-sm">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="text-lg">${activeNav.icon}</span>
-            <div class="truncate">
-              <div class="text-[10px] font-bold uppercase text-slate-400">Menu Utama Guru</div>
-              <div class="text-xs font-extrabold text-slate-900 truncate">${esc(activeNav.label)}</div>
-            </div>
+      <!-- BACKDROP DRAWER MOBILE -->
+      <div id="sidebarBackdrop" class="lms-drawer-backdrop md:hidden ${state.sidebarMobileOpen ? '' : 'hidden'}"></div>
+
+      <!-- SIDEBAR KIRI GURU (FIXED TOP-64px, EXTENDABLE TITIK 3) -->
+      <aside
+        class="lms-sidebar bg-white border-r border-slate-200/90 flex flex-col justify-between ${collapsed ? 'is-collapsed' : 'is-expanded'} ${state.sidebarMobileOpen ? 'mobile-open' : ''}"
+        aria-label="Menu Utama Guru"
+      >
+        <div class="p-3 space-y-2.5">
+          <!-- Header Sidebar & Tombol Titik 3 -->
+          <div class="flex items-center ${collapsed ? 'justify-center' : 'justify-between px-1.5'} pb-2.5 border-b border-slate-100">
+            ${
+              collapsed
+                ? ''
+                : `<div class="min-w-0">
+                    <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Menu Utama Guru</div>
+                    <div class="text-[10.5px] text-slate-400 truncate max-w-[165px]">${PRIMARY_ADMIN_EMAIL}</div>
+                  </div>`
+            }
+            <button type="button" id="btnCloseMobileSidebar" class="md:hidden w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0" aria-label="Tutup Menu">✕</button>
+            <button
+              type="button"
+              id="btnInlineSidebarToggle"
+              title="${collapsed ? 'Jabarkan Sidebar (Tampilkan Teks & Ikon)' : 'Ciutkan Sidebar (Tampilkan Ikon Saja)'}"
+              class="hidden md:inline-flex items-center justify-center ${collapsed ? 'w-11 h-10' : 'w-9 h-9'} rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 hover:text-emerald-900 transition shrink-0"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="2" />
+                <circle cx="12" cy="12" r="2" />
+                <circle cx="12" cy="19" r="2" />
+              </svg>
+            </button>
           </div>
-          <button type="button" id="btnToggleTMobileMenu" class="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shrink-0">
-            ${state.tSidebarMobileOpen ? '✕ Tutup Menu' : '☰ Buka Menu'}
-          </button>
+
+          <!-- Daftar 9 Tab Utama -->
+          <nav class="space-y-1.5">
+            ${navItems.map((it) => renderTSidebarItem(it, collapsed)).join('')}
+          </nav>
         </div>
 
-        <!-- SIDEBAR KIRI MENU UTAMA GURU (DAPAT DIJABARKAN ATAU HANYA IKON) -->
-        <aside class="${state.tSidebarMobileOpen ? 'block' : 'hidden'} md:block w-full ${collapsed ? 'md:w-[74px]' : 'md:w-64'} shrink-0 md:sticky md:top-20 transition-all duration-200">
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-2.5 space-y-2">
-            <!-- Header Sidebar & Tombol Toggle Jabarkan / Ikon Saja -->
-            <div class="flex items-center ${collapsed ? 'justify-center' : 'justify-between px-1.5'} pb-2 border-b border-slate-100">
-              ${
-                collapsed
-                  ? ''
-                  : `<div>
-                      <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Menu Utama Guru</div>
-                      <div class="text-[10px] text-slate-400 truncate max-w-[155px]">${PRIMARY_ADMIN_EMAIL}</div>
-                    </div>`
-              }
-              <button
-                type="button"
-                id="btnToggleTSidebar"
-                title="${collapsed ? 'Jabarkan Sidebar (Tampilkan Teks & Ikon)' : 'Ciutkan Sidebar (Tampilkan Ikon Saja)'}"
-                class="hidden md:inline-flex items-center justify-center ${collapsed ? 'w-11 h-9' : 'px-2.5 py-1.5'} rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 hover:text-emerald-900 text-xs font-extrabold transition"
-              >
-                ${collapsed ? '»' : '« Ikon'}
-              </button>
-            </div>
-
-            <!-- Daftar Tab Utama -->
-            <nav class="space-y-1">
-              ${navItems.map((it) => renderTSidebarItem(it, collapsed)).join('')}
-            </nav>
-
-            <!-- Pintasan Cloud Satu Data -->
-            <div class="pt-2 border-t border-slate-100 ${collapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1'}">
-              ${
-                collapsed
-                  ? `
-                  <a href="${esc(window.LMS_CONFIG.GANJIL_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" title="Folder Drive Semester Ganjil" class="w-10 h-9 rounded-xl border border-emerald-200 bg-emerald-50 flex items-center justify-center text-sm hover:bg-emerald-100">📁</a>
-                  <a href="${esc(window.LMS_CONFIG.GENAP_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" title="Folder Drive Semester Genap" class="w-10 h-9 rounded-xl border border-teal-200 bg-teal-50 flex items-center justify-center text-sm hover:bg-teal-100">🗂️</a>
-                  <a href="${esc(window.LMS_CONFIG.SPREADSHEET_URL)}" target="_blank" rel="noopener noreferrer" title="Google Sheet Database Induk" class="w-10 h-9 rounded-xl border border-blue-200 bg-blue-50 flex items-center justify-center text-sm hover:bg-blue-100">📊</a>
-                `
-                  : `
-                  <div class="px-2 text-[10px] font-bold uppercase text-slate-400">Pintasan Cloud Drive</div>
-                  <div class="grid grid-cols-3 gap-1 px-1">
-                    <a href="${esc(window.LMS_CONFIG.GANJIL_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-[10px] font-bold text-center hover:bg-emerald-100">📁 Ganjil</a>
-                    <a href="${esc(window.LMS_CONFIG.GENAP_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 rounded-lg border border-teal-200 bg-teal-50 text-teal-900 text-[10px] font-bold text-center hover:bg-teal-100">🗂️ Genap</a>
-                    <a href="${esc(window.LMS_CONFIG.SPREADSHEET_URL)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-900 text-[10px] font-bold text-center hover:bg-blue-100">📊 Sheet</a>
-                  </div>
-                `
-              }
-            </div>
-          </div>
-        </aside>
-
-        <!-- AREA KONTEN UTAMA KANAN -->
-        <div class="flex-1 min-w-0 w-full space-y-5">
-          <!-- Header Ringkas Portal Pengelola Utama -->
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  Pengelola Utama • ${PRIMARY_ADMIN_EMAIL}
-                </span>
-                <span class="text-xs font-bold text-slate-500">${esc(state.info.activeSemester)}</span>
-              </div>
-              <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 mt-1">
-                ${activeNav.icon} ${esc(activeNav.label)} — MAN 1 Musi Banyuasin
-              </h2>
-            </div>
-
-            <!-- Ringkasan Cepat Satu Data -->
-            <div class="grid grid-cols-3 sm:grid-cols-5 gap-2 text-center">
-              <div class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50">
-                <div class="text-[10px] text-slate-500 font-semibold">Siswa</div>
-                <div class="text-sm font-extrabold text-slate-900">${state.tStudents.filter((s) => s.jenis !== 'uji_coba').length}</div>
-              </div>
-              <div class="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/50">
-                <div class="text-[10px] text-emerald-800 font-semibold">OTP Aktif</div>
-                <div class="text-sm font-extrabold text-emerald-700">${otpReadyList.length}</div>
-              </div>
-              <div class="px-2.5 py-1.5 rounded-xl border border-blue-200 bg-blue-50/40">
-                <div class="text-[10px] text-blue-800 font-semibold">Aktif</div>
-                <div class="text-sm font-extrabold text-blue-700">${state.tStudents.filter((s) => s.accountStatus === 'aktif' && s.jenis !== 'uji_coba').length}</div>
-              </div>
-              <div class="px-2.5 py-1.5 rounded-xl border ${urgentCount ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50'}">
-                <div class="text-[10px] text-amber-800 font-semibold">Tiket</div>
-                <div class="text-sm font-extrabold text-amber-700">${urgentCount}</div>
-              </div>
-              <div class="px-2.5 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50/40 col-span-3 sm:col-span-1">
-                <div class="text-[10px] text-indigo-800 font-semibold">Modul</div>
-                <div class="text-sm font-extrabold text-indigo-700">${state.modules.length}</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Konten Tab Aktif -->
+        <!-- Pintasan Cloud Satu Data (Tersemat Rapi di Bawah Sidebar) -->
+        <div class="p-3 border-t border-slate-100 ${collapsed ? 'flex flex-col items-center gap-2' : 'space-y-2'} bg-slate-50/70">
           ${
-            state.tTab === 'onetime'
-              ? renderTeacherOneTimeTab()
-              : state.tTab === 'approval'
-              ? renderTeacherApprovalTab(pendingList)
-              : state.tTab === 'students'
-              ? renderTeacherStudentsTab()
-              : state.tTab === 'migration'
-              ? renderTeacherMigrationTab()
-              : state.tTab === 'modules'
-              ? renderTeacherModulesTab()
-              : state.tTab === 'omr'
-              ? (window.OmrUi ? window.OmrUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents }) : '')
-              : state.tTab === 'analisis'
-              ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, settings: state.tSettings, info: state.info }) : '')
-              : state.tTab === 'grades'
-              ? renderTeacherGradesTab()
-              : renderTeacherSettingsTab()
+            collapsed
+              ? `
+              <a href="${esc(window.LMS_CONFIG.GANJIL_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" title="Folder Drive Semester Ganjil" class="w-11 h-10 rounded-xl border border-emerald-200 bg-white flex items-center justify-center text-base hover:bg-emerald-50 transition">📁</a>
+              <a href="${esc(window.LMS_CONFIG.GENAP_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" title="Folder Drive Semester Genap" class="w-11 h-10 rounded-xl border border-teal-200 bg-white flex items-center justify-center text-base hover:bg-teal-50 transition">🗂️</a>
+              <a href="${esc(window.LMS_CONFIG.SPREADSHEET_URL)}" target="_blank" rel="noopener noreferrer" title="Google Sheet Database Induk" class="w-11 h-10 rounded-xl border border-blue-200 bg-white flex items-center justify-center text-base hover:bg-blue-50 transition">📊</a>
+            `
+              : `
+              <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Pintasan Cloud Drive</div>
+              <div class="grid grid-cols-3 gap-2">
+                <a href="${esc(window.LMS_CONFIG.GANJIL_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" class="min-h-[36px] px-2 py-1.5 rounded-xl border border-emerald-200 bg-white text-emerald-900 text-[11px] font-bold flex items-center justify-center hover:bg-emerald-50 transition">📁 Ganjil</a>
+                <a href="${esc(window.LMS_CONFIG.GENAP_FOLDER_URL)}" target="_blank" rel="noopener noreferrer" class="min-h-[36px] px-2 py-1.5 rounded-xl border border-teal-200 bg-white text-teal-900 text-[11px] font-bold flex items-center justify-center hover:bg-teal-50 transition">🗂️ Genap</a>
+                <a href="${esc(window.LMS_CONFIG.SPREADSHEET_URL)}" target="_blank" rel="noopener noreferrer" class="min-h-[36px] px-2 py-1.5 rounded-xl border border-blue-200 bg-white text-blue-900 text-[11px] font-bold flex items-center justify-center hover:bg-blue-50 transition">📊 Sheet</a>
+              </div>
+            `
           }
         </div>
+      </aside>
+
+      <!-- AREA KONTEN UTAMA GURU -->
+      <div class="w-full min-w-0 space-y-6">
+        <!-- Header Workspace Pengelola Utama -->
+        <div class="lms-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Pengelola Utama • ${PRIMARY_ADMIN_EMAIL}
+              </span>
+              <span class="text-xs font-bold text-slate-500">${esc(state.info.activeSemester)}</span>
+            </div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
+              ${activeNav.icon} ${esc(activeNav.label)}
+            </h2>
+          </div>
+          <div class="text-xs text-slate-500 sm:text-right shrink-0">
+            <div class="font-bold text-slate-700">MAN 1 Musi Banyuasin</div>
+            <div>Satu Data Terintegrasi</div>
+          </div>
+        </div>
+
+        <!-- Ringkasan Cepat 5 Kartu KPI Lega -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+          <div class="lms-card p-4">
+            <div class="text-[11px] text-slate-500 font-semibold">Total Satu Data</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">${state.tStudents.filter((s) => s.jenis !== 'uji_coba').length}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">26 Rombel (X–XII)</div>
+          </div>
+          <div class="lms-card p-4 border-emerald-200 bg-emerald-50/40">
+            <div class="text-[11px] text-emerald-800 font-bold">Kode Sekali Login</div>
+            <div class="text-2xl font-extrabold text-emerald-700 mt-1">${otpReadyList.length}</div>
+            <div class="text-[11px] text-emerald-700/70 mt-0.5">Siap Aktivasi</div>
+          </div>
+          <div class="lms-card p-4">
+            <div class="text-[11px] text-slate-500 font-semibold">Akun Aktif</div>
+            <div class="text-2xl font-extrabold text-blue-700 mt-1">${state.tStudents.filter((s) => s.accountStatus === 'aktif' && s.jenis !== 'uji_coba').length}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Email Terverifikasi</div>
+          </div>
+          <div class="lms-card p-4 ${urgentCount ? 'border-amber-300 bg-amber-50/50' : ''}">
+            <div class="text-[11px] text-amber-800 font-bold">Approval &amp; Tiket</div>
+            <div class="text-2xl font-extrabold text-amber-700 mt-1">${urgentCount}</div>
+            <div class="text-[11px] text-amber-700/70 mt-0.5">Perlu Tindakan</div>
+          </div>
+          <div class="lms-card p-4 col-span-2 sm:col-span-1">
+            <div class="text-[11px] text-slate-500 font-semibold">Modul Kurikulum</div>
+            <div class="text-2xl font-extrabold text-indigo-700 mt-1">${state.modules.length} Modul</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">${(state.modules.length * 40).toLocaleString('id-ID')} Bank Soal</div>
+          </div>
+        </div>
+
+        <!-- Konten Tab Aktif -->
+        ${
+          state.tTab === 'onetime'
+            ? renderTeacherOneTimeTab()
+            : state.tTab === 'approval'
+            ? renderTeacherApprovalTab(pendingList)
+            : state.tTab === 'students'
+            ? renderTeacherStudentsTab()
+            : state.tTab === 'migration'
+            ? renderTeacherMigrationTab()
+            : state.tTab === 'modules'
+            ? renderTeacherModulesTab()
+            : state.tTab === 'omr'
+            ? (window.OmrUi ? window.OmrUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents }) : '')
+            : state.tTab === 'analisis'
+            ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, settings: state.tSettings, info: state.info }) : '')
+            : state.tTab === 'grades'
+            ? renderTeacherGradesTab()
+            : renderTeacherSettingsTab()
+        }
       </div>
     `;
   }
@@ -3519,10 +3659,10 @@
           type="button"
           data-t-tab="${it.key}"
           title="${esc(tooltip)}"
-          class="relative w-12 h-11 mx-auto rounded-xl flex items-center justify-center text-lg transition ${
+          class="lms-nav-item relative flex items-center text-lg border ${
             act
-              ? 'bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-200'
-              : 'bg-white text-slate-700 hover:bg-slate-100 border border-transparent hover:border-slate-200'
+              ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm ring-2 ring-emerald-200'
+              : 'bg-white text-slate-700 hover:bg-slate-100 border-transparent hover:border-slate-200'
           }"
         >
           <span>${it.icon}</span>
@@ -3541,19 +3681,19 @@
         type="button"
         data-t-tab="${it.key}"
         title="${esc(tooltip)}"
-        class="w-full px-3 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-between gap-2 text-left ${
+        class="lms-nav-item w-full text-[13px] font-extrabold flex items-center justify-between gap-2.5 text-left border ${
           act
-            ? 'bg-emerald-700 text-white shadow-sm'
-            : 'bg-white text-slate-700 hover:bg-slate-50 border border-transparent hover:border-slate-200'
+            ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+            : 'bg-white text-slate-700 hover:bg-slate-50 border-transparent hover:border-slate-200'
         }"
       >
-        <span class="flex items-center gap-2.5 min-w-0">
+        <span class="flex items-center gap-3 min-w-0">
           <span class="text-base leading-none shrink-0">${it.icon}</span>
           <span class="truncate">${esc(it.label)}</span>
         </span>
         ${
           it.badge
-            ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
                 act
                   ? 'bg-emerald-900/50 text-emerald-50'
                   : it.urgent
@@ -4360,18 +4500,25 @@
   }
 
   function bindTeacherEvents() {
-    const btnToggleSb = document.getElementById('btnToggleTSidebar');
-    if (btnToggleSb) {
-      btnToggleSb.addEventListener('click', () => {
-        state.tSidebarCollapsed = !state.tSidebarCollapsed;
-        try { localStorage.setItem('lms_t_sidebar_collapsed', state.tSidebarCollapsed ? '1' : '0'); } catch (e) {}
+    const sbBackdrop = document.getElementById('sidebarBackdrop');
+    if (sbBackdrop) {
+      sbBackdrop.addEventListener('click', () => {
+        state.sidebarMobileOpen = false;
         render();
       });
     }
-    const btnToggleMob = document.getElementById('btnToggleTMobileMenu');
-    if (btnToggleMob) {
-      btnToggleMob.addEventListener('click', () => {
-        state.tSidebarMobileOpen = !state.tSidebarMobileOpen;
+    const btnCloseMob = document.getElementById('btnCloseMobileSidebar');
+    if (btnCloseMob) {
+      btnCloseMob.addEventListener('click', () => {
+        state.sidebarMobileOpen = false;
+        render();
+      });
+    }
+    const btnInlineSb = document.getElementById('btnInlineSidebarToggle');
+    if (btnInlineSb) {
+      btnInlineSb.addEventListener('click', () => {
+        state.tSidebarCollapsed = !state.tSidebarCollapsed;
+        try { localStorage.setItem('lms_t_sidebar_collapsed', state.tSidebarCollapsed ? '1' : '0'); } catch (e) {}
         render();
       });
     }
@@ -4386,7 +4533,7 @@
           window.AnalisisReport.refresh();
         }
         state.tTab = nextTab;
-        state.tSidebarMobileOpen = false;
+        state.sidebarMobileOpen = false;
         window.scrollTo({ top: 0, behavior: 'smooth' });
         render();
       });
@@ -5995,7 +6142,10 @@
         @media print { .no-print { display: none; } body { margin: 0; } }
       </style></head><body>
       <div class="top">
-        <div><strong>Kartu Akses Sekali Login LMS Akidah Akhlak & Fikih (${esc(viewKelas)} — ${list.length} Siswa)</strong><br/><span style="font-size:12px;color:#475569;">Pengelola Utama: ${PRIMARY_ADMIN_EMAIL}</span></div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="assets/logo-man1muba.png" alt="Logo MAN 1 Muba" style="width:36px;height:36px;object-fit:contain;" />
+          <div><strong>Kartu Akses Sekali Login LMS Akidah Akhlak & Fikih (${esc(viewKelas)} — ${list.length} Siswa)</strong><br/><span style="font-size:12px;color:#475569;">Pengelola Utama: ${PRIMARY_ADMIN_EMAIL}</span></div>
+        </div>
         <button class="no-print" onclick="window.print()" style="padding:8px 16px;background:#065f46;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;">🖨 Cetak Sekarang</button>
       </div>
       <div class="grid">${cardsHtml}</div>

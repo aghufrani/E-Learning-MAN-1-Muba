@@ -643,14 +643,29 @@
     `;
   }
 
+  function buildQrPayload(exam, layout, opts = {}) {
+    const ly = (layout && layout.version === 'omr-layout-v2') ? layout : computeLjkLayout(exam && exam.config, opts.classCfg);
+    const kelasLabel = norm(opts.kelas);
+    const halfIdx = opts.halfIdx || 1;
+    const isUniversal = opts.universalQr === true || (opts.universalQr === undefined && (!exam || !exam.id || (exam.config && exam.config.universalQr !== false)));
+    const examToken = isUniversal ? 'UNIVERSAL' : ((exam && exam.id) || 'UNIVERSAL');
+    return `MAN1OMR|${examToken}|${kelasLabel || 'OMR'}|${halfIdx}|S${ly.pgPgkSlots}I${ly.isianSlots}|V2`;
+  }
+
   function renderLjkSvg(exam, layout, opts = {}) {
     const classCfg = opts.classCfg || (exam && exam.config && exam.config.classOmrConfig) || null;
     const ly = (layout && layout.version === 'omr-layout-v2') ? layout : computeLjkLayout(exam && exam.config, classCfg);
     const kelasLabel = norm(opts.kelas);
     const halfIdx = opts.halfIdx || 1;
-    const qrData = `MAN1OMR|${(exam && exam.id) || 'DRAFT'}|${kelasLabel || 'OMR'}|${halfIdx}`;
-    const examTitle = norm((exam && exam.title) || 'Ulangan Harian OMR').slice(0, 34);
-    const subjTitle = norm((exam && exam.subject) || 'Akidah Akhlak').slice(0, 20);
+    const isUniversal = opts.universalQr === true || (opts.universalQr === undefined && (!exam || !exam.id || (exam.config && exam.config.universalQr !== false)));
+    const qrData = buildQrPayload(exam, ly, { ...opts, kelas: kelasLabel, halfIdx, universalQr: isUniversal, classCfg });
+    const printBlankMeta = opts.universalHeader === true || (isUniversal && opts.universalHeader !== false);
+    const examTitle = printBlankMeta
+      ? '..................................................'
+      : norm((exam && exam.title) || 'Ulangan Harian OMR').slice(0, 34);
+    const subjTitle = printBlankMeta
+      ? '..............................'
+      : norm((exam && exam.subject) || 'Akidah Akhlak').slice(0, 20);
 
     const parts = [];
     parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SVG_W} ${SVG_H}" class="ljk-svg w-full h-auto block bg-white">`);
@@ -812,11 +827,17 @@
     const copies = clamp(Number(opts.copies || 1), 1, 40);
 
     let pagesHtml = '';
+    const renderOptsBase = {
+      kelas,
+      classCfg,
+      universalQr: opts.universalQr,
+      universalHeader: opts.universalHeader
+    };
     if (mode === 'a4_split2') {
       const sheetCount = Math.ceil(copies / 2);
       for (let s = 0; s < sheetCount; s++) {
-        const svgL = renderLjkSvg(exam, layout, { kelas, classCfg, halfIdx: 1 });
-        const svgR = renderLjkSvg(exam, layout, { kelas, classCfg, halfIdx: 2 });
+        const svgL = renderLjkSvg(exam, layout, { ...renderOptsBase, halfIdx: 1 });
+        const svgR = renderLjkSvg(exam, layout, { ...renderOptsBase, halfIdx: 2 });
         pagesHtml += `
           <div class="sheet-split2">
             <div class="half-panel">${svgL}</div>
@@ -827,7 +848,7 @@
       }
     } else {
       for (let s = 0; s < copies; s++) {
-        pagesHtml += `<div class="sheet-full">${renderLjkSvg(exam, layout, { kelas, classCfg, halfIdx: 1 })}</div>`;
+        pagesHtml += `<div class="sheet-full">${renderLjkSvg(exam, layout, { ...renderOptsBase, halfIdx: 1 })}</div>`;
       }
     }
 
@@ -1369,6 +1390,7 @@
     parseQuestionFile,
     buildSampleCsvTemplate,
     computeLjkLayout,
+    buildQrPayload,
     renderLjkSvg,
     openPrintLjkWindow,
     openPrintQuestionsWindow,

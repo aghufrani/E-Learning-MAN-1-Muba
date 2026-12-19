@@ -2546,14 +2546,21 @@
             const now = nowIso();
             const id = norm(ex.id) || uid('OMR-');
             const idx = db.omrExams.findIndex((x) => x.id === id);
+            const cfg = { ...(ex.config || {}) };
+            const scheduledDate = norm(ex.scheduledDate) || norm(cfg.scheduledDate) || '';
+            const examStatus = norm(ex.examStatus) || norm(cfg.examStatus) || 'berlangsung';
+            cfg.scheduledDate = scheduledDate;
+            cfg.examStatus = examStatus;
             const rec = {
               id,
               title: norm(ex.title),
               subject: norm(ex.subject) || 'Akidah Akhlak',
               tahunPelajaran: norm(ex.tahunPelajaran) || '2026/2027',
               semester: norm(ex.semester) || 'Ganjil',
+              scheduledDate,
+              examStatus,
               classes: Array.isArray(ex.classes) ? ex.classes : [],
-              config: ex.config || {},
+              config: cfg,
               questions: Array.isArray(ex.questions) ? ex.questions : [],
               codeMap: ex.codeMap || {},
               layout: ex.layout || {},
@@ -2571,19 +2578,58 @@
             requireAuth(db, b.token, 'guru');
             const id = norm(b.id);
             db.omrExams = (db.omrExams || []).filter((x) => x.id !== id);
-            if (b.deleteScans) db.omrScans = (db.omrScans || []).filter((s) => s.examId !== id);
+            if (b.deleteScans) {
+              db.omrScans = (db.omrScans || []).filter((s) => s.examId !== id);
+              db.nilaiOmr = (db.nilaiOmr || []).filter((n) => n.examId !== id);
+            }
             saveDb(db);
             return { ok: true };
+          }
+
+          case 't_omrSubmitNilai': {
+            requireAuth(db, b.token, 'guru');
+            if (!Array.isArray(db.nilaiOmr)) db.nilaiOmr = [];
+            const now = nowIso();
+            const rowId = norm(b.id) || uid('NOMR-');
+            const cropB64 = norm(b.base64_crop_isian_singkat);
+            const cropUrl = cropB64
+              ? (cropB64.startsWith('data:image/') ? cropB64 : `data:image/png;base64,${cropB64}`)
+              : '';
+            const rec = {
+              id: rowId,
+              timestamp: norm(b.timestamp) || now,
+              examId: norm(b.examId),
+              id_kelas: norm(b.id_kelas),
+              id_siswa: norm(b.id_siswa),
+              nama_siswa: norm(b.nama_siswa),
+              rollNo: norm(b.rollNo),
+              kode_unik_soal: Array.isArray(b.kode_unik_soal) ? b.kode_unik_soal.join('|') : norm(b.kode_unik_soal),
+              skor_pg: Number(b.skor_pg || 0),
+              skor_pgk: Number(b.skor_pgk || 0),
+              skor_isian: Number(b.skor_isian || 0),
+              skor_akhir: Number(b.skor_akhir !== undefined ? b.skor_akhir : (b.skor_pg || 0)),
+              json_raw_jawaban: typeof b.json_raw_jawaban === 'string' ? b.json_raw_jawaban : JSON.stringify(b.json_raw_jawaban || {}),
+              url_crop_isian_singkat: cropUrl
+            };
+            const idx = db.nilaiOmr.findIndex((x) => x.id === rowId);
+            if (idx >= 0) db.nilaiOmr[idx] = rec;
+            else db.nilaiOmr.unshift(rec);
+            saveDb(db);
+            return { ok: true, status: 'success', id: rowId, cropUrl };
           }
 
           case 't_omrSaveScan': {
             requireAuth(db, b.token, 'guru');
             if (!Array.isArray(db.omrScans)) db.omrScans = [];
+            if (!Array.isArray(db.nilaiOmr)) db.nilaiOmr = [];
             const sc = b.scan || {};
             if (!norm(sc.examId)) throw new Error('Sesi Ulangan OMR tidak valid.');
             const now = nowIso();
             const id = norm(sc.id) || uid('SCAN-');
             const idx = db.omrScans.findIndex((x) => x.id === id);
+            const rawCrop = norm(sc.base64_crop_isian_singkat || b.base64_crop_isian_singkat);
+            const cropUrl = norm(sc.isianCropDriveUrl)
+              || (rawCrop ? (rawCrop.startsWith('data:image/') ? rawCrop : `data:image/png;base64,${rawCrop}`) : (idx >= 0 ? db.omrScans[idx].isianCropDriveUrl || '' : ''));
             const rec = {
               id,
               examId: norm(sc.examId),
@@ -2597,20 +2643,44 @@
               isianScore: Number(sc.isianScore || 0),
               duplicates: Array.isArray(sc.duplicates) ? sc.duplicates : [],
               details: Array.isArray(sc.details) ? sc.details : [],
+              decodedBlocks: Array.isArray(sc.decodedBlocks) ? sc.decodedBlocks : [],
               isianReview: Array.isArray(sc.isianReview) ? sc.isianReview : [],
+              isianCropDriveUrl: cropUrl,
               overrideNote: norm(sc.overrideNote),
               scannedAt: idx >= 0 ? db.omrScans[idx].scannedAt : (sc.scannedAt || now),
               updatedAt: now
             };
             if (idx >= 0) db.omrScans[idx] = rec;
             else db.omrScans.unshift(rec);
+
+            const nRow = {
+              id,
+              timestamp: rec.scannedAt,
+              examId: rec.examId,
+              id_kelas: rec.kelas,
+              id_siswa: rec.siswaId || `ABSEN-${rec.rollNo || '00'}`,
+              nama_siswa: rec.studentName,
+              rollNo: rec.rollNo,
+              kode_unik_soal: rec.details.filter((d) => d && d.code && d.status !== 'kosong').map((d) => d.code).join('|'),
+              skor_pg: rec.pgScore,
+              skor_pgk: rec.pgkScore,
+              skor_isian: rec.isianScore,
+              skor_akhir: rec.totalScore,
+              json_raw_jawaban: JSON.stringify({ decodedBlocks: rec.decodedBlocks, details: rec.details, isianReview: rec.isianReview }),
+              url_crop_isian_singkat: cropUrl
+            };
+            const nIdx = db.nilaiOmr.findIndex((x) => x.id === id);
+            if (nIdx >= 0) db.nilaiOmr[nIdx] = nRow;
+            else db.nilaiOmr.unshift(nRow);
+
             saveDb(db);
-            return { ok: true, scan: rec };
+            return { ok: true, status: 'success', id, cropUrl, scan: rec };
           }
 
           case 't_omrDeleteScan': {
             requireAuth(db, b.token, 'guru');
             db.omrScans = (db.omrScans || []).filter((s) => s.id !== b.id);
+            db.nilaiOmr = (db.nilaiOmr || []).filter((n) => n.id !== b.id);
             saveDb(db);
             return { ok: true };
           }

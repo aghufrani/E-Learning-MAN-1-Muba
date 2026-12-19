@@ -5,7 +5,8 @@
 (function () {
   const omrState = {
     loaded: false,
-    subTab: 'config', // 'config' | 'print' | 'scan' | 'recap'
+    subTab: 'hub', // 'hub' | 'recap' | 'config' | 'print' | 'scan'
+    hubFilter: 'all', // 'all' | 'planned' | 'active' | 'completed'
     exams: [],
     scans: [],
     classCfg: null,
@@ -15,17 +16,20 @@
     lmsPickCourse: 'all',
     lmsPickPg: 10,
     lmsPickPgk: 5,
-    // Print options
+    // Print & jsPDF options (QR Universal default ON agar LJK lama selalu bisa dipakai ulang!)
     printKelas: '',
     printCopies: 2,
+    printUniversalQr: true,
     printPerSheet: 6,
     printTwoCol: true,
     printIncludeGuide: true,
-    // Scanner state & Auto-Save 5 detik
+    // Scanner state, Live OpenCV.js Stabilizer & Auto-Save 5 detik
     scanSheetMode: 'auto', // 'auto' | 'single' | 'a4_split2'
     scanKelas: '',
     cameraStream: null,
     cameraActive: false,
+    liveAutoCapture: true,
+    liveScannerCtrl: null,
     scanPanels: [], // hasil scan terkini (1 atau 2 panel jika A4 dibagi 2)
     autoSaveEnabled: (function () { try { return localStorage.getItem('lms_omr_autosave_enabled') !== '0'; } catch (e) { return true; } })(),
     autoSaveSeconds: (function () { try { return Math.max(2, Math.min(60, Number(localStorage.getItem('lms_omr_autosave_sec') || 5))); } catch (e) { return 5; } })(),
@@ -49,18 +53,50 @@
     catch (e) { return iso; }
   }
 
+  function fmtShortDate(ymd) {
+    if (!ymd) return 'Jadwal Fleksibel';
+    try {
+      const d = new Date(ymd.length <= 10 ? `${ymd}T08:00:00` : ymd);
+      if (isNaN(d.getTime())) return ymd;
+      return d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    } catch (e) { return ymd; }
+  }
+
+  function resolveExamLifecycle(exam, scanCount) {
+    const cfg = (exam && exam.config) || {};
+    const raw = norm((exam && exam.examStatus) || cfg.examStatus).toLowerCase();
+    const sched = norm((exam && exam.scheduledDate) || cfg.scheduledDate);
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    if (raw === 'arsip' || raw === 'archived') return 'archived';
+    if (raw === 'selesai') return 'completed';
+    if (raw === 'direncanakan') {
+      if (scanCount > 0) return 'active';
+      return 'planned';
+    }
+    if (raw === 'berlangsung') return 'active';
+    if (scanCount > 0) return 'completed';
+    if (sched && sched > todayYmd) return 'planned';
+    return 'active';
+  }
+
   function makeEmptyDraft(host) {
     const clsList = window.OmrEngine.listEffectiveClasses(omrState.classCfg);
     const activeSem = (host && host.semesters || []).find((s) => s.status === 'aktif');
+    const todayYmd = new Date().toISOString().slice(0, 10);
     const draft = {
       id: '',
       title: 'Ulangan Harian 1 (Sistem Acak OMR)',
       subject: 'Akidah Akhlak',
       tahunPelajaran: (activeSem && activeSem.tahunPelajaran) || '2026/2027',
       semester: (activeSem && activeSem.semester) || 'Ganjil',
+      scheduledDate: todayYmd,
+      examStatus: 'direncanakan',
       classes: clsList.slice(0, 4),
       config: {
         author: 'Azzam Ghufrani, BA',
+        scheduledDate: todayYmd,
+        examStatus: 'direncanakan',
+        universalQr: true,
         paperMode: 'a4_split2',
         pgPgkSlots: 20,
         totalObjTarget: 20,
@@ -130,6 +166,10 @@
 
   function stopCamera() {
     clearAutoSaveTimers();
+    if (omrState.liveScannerCtrl) {
+      omrState.liveScannerCtrl.stop();
+      omrState.liveScannerCtrl = null;
+    }
     if (omrState.cameraStream) {
       omrState.cameraStream.getTracks().forEach((t) => t.stop());
       omrState.cameraStream = null;
@@ -152,63 +192,299 @@
       return `
         <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
           <div class="text-sm font-extrabold text-emerald-800">Memuat Modul Ulangan Harian OMR &amp; Lembar Soal Acak...</div>
-          <p class="text-xs text-slate-500">Menyiapkan konfigurasi kelas, bank soal, dan data hasil pemindaian.</p>
+          <p class="text-xs text-slate-500">Menyiapkan daftar ujian, generator LJK jsPDF, pemindai OpenCV.js, dan data hasil pemindaian.</p>
         </div>
       `;
     }
     const ex = getActiveExam(host);
+    const activeScansCnt = ex && ex.id ? omrState.scans.filter((s) => s.examId === ex.id).length : omrState.scans.length;
     const subTabs = [
-      ['config', '⚙️ 1. Konfigurasi, Kelas & Bank Soal'],
-      ['print', '📄 2. Kode Unik, Soal Acak & Cetak LJK'],
-      ['scan', '📷 3. Scan OMR Kamera / Upload'],
-      ['recap', `📊 4. Rekap Nilai (${omrState.scans.length})`]
+      ['hub', `🗂️ Semua Ujian & Jadwal (${omrState.exams.length})`],
+      ['recap', `📊 Laporan Ujian (${activeScansCnt})`],
+      ['config', '⚙️ Konfigurasi & Bank Soal'],
+      ['print', '📄 Soal Acak & Generator LJK (jsPDF)'],
+      ['scan', '📷 Live Scanner OpenCV.js']
     ];
 
     return `
-      <div class="space-y-5">
-        <!-- Header & Pemilih Paket Ulangan OMR -->
-        <div class="bg-gradient-to-r from-emerald-900 to-teal-900 text-white rounded-2xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div class="space-y-6">
+        <!-- Header Utama Modul OMR Serverless -->
+        <div class="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div class="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-emerald-100">
-              📝 Ulangan Harian OMR • Kode Matriks 5×5 (ABCDE × PQRST) • Mode A4 Dibagi 2
+            <div class="inline-flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-white/15 text-emerald-100">
+              📝 OMR Serverless • OpenCV.js + jsPDF (A4÷2) • QR LJK Fleksibel Lintas-Ujian
             </div>
-            <h3 class="text-lg sm:text-xl font-extrabold mt-1">Ulangan Harian OMR, Lembar Soal Acak &amp; Pemindai Kamera Web</h3>
-            <p class="text-xs text-emerald-100 mt-0.5">Mendukung PG, PG Kompleks, &amp; Isian Singkat dengan cetak LJK 2-per-A4 hemat kertas dan skoring otomatis kamera/scan.</p>
+            <h3 class="text-lg sm:text-xl font-extrabold mt-1.5">Pusat Ujian OMR, Perencanaan Jadwal, Generator LJK &amp; Laporan Lengkap</h3>
+            <p class="text-xs text-emerald-100/95 mt-1 leading-relaxed">
+              Kelola seluruh ujian yang telah maupun akan dilaksanakan, klik ujian mana saja untuk membuka laporan lengkapnya, dan gunakan ulang lembar LJK lama pada ujian baru tanpa perlu cetak ulang.
+            </p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <select id="omrSelectExam" class="px-3 py-2 rounded-xl bg-white text-slate-900 text-xs font-extrabold border border-emerald-200 max-w-xs">
-              <option value="__new__" ${!ex.id ? 'selected' : ''}>+ Paket Baru (Belum Disimpan)</option>
-              ${omrState.exams.map((e) => `<option value="${esc(e.id)}" ${ex.id === e.id ? 'selected' : ''}>${esc(e.title)} (${(e.questions || []).length} soal)</option>`).join('')}
-            </select>
-            <button type="button" id="btnOmrNewExam" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-xs font-extrabold shadow-sm">
-              + Ulangan Baru
+          <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button type="button" id="btnOmrQuickUniversalPdf" class="min-h-[42px] px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-extrabold inline-flex items-center gap-2 transition">
+              ⬇ PDF LJK Universal (A4÷2)
+            </button>
+            <button type="button" id="btnOmrPlanNewExam" class="min-h-[42px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-emerald-950 text-xs font-extrabold shadow-md inline-flex items-center gap-2 transition">
+              📅 + Rencanakan Ujian Baru
             </button>
           </div>
         </div>
 
-        <!-- 4 Sub-Tab Navigasi -->
-        <div class="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
-          ${subTabs
-            .map(
-              ([id, lbl]) => `
-              <button type="button" data-omr-sub="${id}" class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
-                omrState.subTab === id
-                  ? 'bg-emerald-700 text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }">${lbl}</button>
-            `
-            )
-            .join('')}
+        <!-- Bar Pilihan Cepat Ujian Aktif & 5 Sub-Tab Navigasi -->
+        <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-2">
+            ${subTabs
+              .map(
+                ([id, lbl]) => `
+                <button type="button" data-omr-sub="${id}" class="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
+                  omrState.subTab === id
+                    ? 'bg-emerald-700 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }">${lbl}</button>
+              `
+              )
+              .join('')}
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
+            <span class="text-[11px] font-bold text-slate-500">Ujian Aktif:</span>
+            <select id="omrSelectExam" class="min-h-[38px] px-3 py-2 rounded-xl bg-slate-50 text-slate-900 text-xs font-extrabold border border-slate-200 max-w-xs">
+              <option value="__new__" ${!ex.id ? 'selected' : ''}>+ Draft Ujian Baru (Belum Disimpan)</option>
+              ${omrState.exams.map((e) => `<option value="${esc(e.id)}" ${ex.id === e.id ? 'selected' : ''}>${esc(e.title)} (${(e.questions || []).length} soal)</option>`).join('')}
+            </select>
+            <button type="button" id="btnOmrNewExam" class="min-h-[38px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 text-xs font-bold transition" title="Buat Draft Kosong">
+              + Draft
+            </button>
+          </div>
         </div>
 
         ${
-          omrState.subTab === 'config'
+          omrState.subTab === 'hub'
+            ? renderHubSubTab(host, ex)
+            : omrState.subTab === 'config'
             ? renderConfigSubTab(host, ex)
             : omrState.subTab === 'print'
             ? renderPrintSubTab(host, ex)
             : omrState.subTab === 'scan'
             ? renderScanSubTab(host, ex)
             : renderRecapSubTab(host, ex)
+        }
+      </div>
+    `;
+  }
+
+  /* ===================== SUB-TAB 0 (DEFAULT): HUB SELURUH UJIAN & PERENCANAAN UJIAN BARU ===================== */
+  function renderHubSubTab(host, activeEx) {
+    const examsWithStats = omrState.exams.map((e) => {
+      const eScans = omrState.scans.filter((s) => s.examId === e.id);
+      const lifecycle = resolveExamLifecycle(e, eScans.length);
+      const kktp = Number((e.config && e.config.kktp) || 75);
+      const scores = eScans.map((s) => Number(s.totalScore || 0));
+      const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+      const tuntas = scores.filter((v) => v >= kktp).length;
+      const tuntasPct = scores.length ? Math.round((tuntas / scores.length) * 100) : 0;
+      const qs = e.questions || [];
+      const pgCnt = qs.filter((q) => q.qType === 'pg').length;
+      const pgkCnt = qs.filter((q) => q.qType === 'pgk').length;
+      const isCnt = qs.filter((q) => q.qType === 'isian').length;
+      const slots = Number((e.config && e.config.pgPgkSlots) || 20);
+      const isSlots = Number((e.config && e.config.isianSlots) ?? 5);
+      return { exam: e, eScans, lifecycle, kktp, avg, tuntas, tuntasPct, pgCnt, pgkCnt, isCnt, slots, isSlots };
+    });
+
+    const cntPlanned = examsWithStats.filter((x) => x.lifecycle === 'planned').length;
+    const cntActive = examsWithStats.filter((x) => x.lifecycle === 'active').length;
+    const cntDone = examsWithStats.filter((x) => x.lifecycle === 'completed').length;
+    const cntArchived = examsWithStats.filter((x) => x.lifecycle === 'archived').length;
+
+    const visibleExams = examsWithStats.filter((x) => {
+      if (omrState.hubFilter === 'planned') return x.lifecycle === 'planned';
+      if (omrState.hubFilter === 'active') return x.lifecycle === 'active';
+      if (omrState.hubFilter === 'completed') return x.lifecycle === 'completed';
+      if (omrState.hubFilter === 'archived') return x.lifecycle === 'archived';
+      return x.lifecycle !== 'archived';
+    });
+
+    const lifecycleBadge = (lc, sched) => {
+      const dateStr = fmtShortDate(sched);
+      if (lc === 'archived') {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-300 text-[11px] font-extrabold">🗄️ Diarsipkan • 📅 ${esc(dateStr)}</span>`;
+      }
+      if (lc === 'planned') {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold">📅 Akan Dilaksanakan • ${esc(dateStr)}</span>`;
+      }
+      if (lc === 'completed') {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold">✅ Telah Dilaksanakan • 📅 ${esc(dateStr)}</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-extrabold">🟢 Sedang Berlangsung • 📅 ${esc(dateStr)}</span>`;
+    };
+
+    return `
+      <div class="space-y-5 text-xs">
+        <!-- Ringkasan Eksekutif Seluruh Ujian -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-slate-500 font-semibold">Total Paket Ujian</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">${omrState.exams.length}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Terdaftar di Google Sheets</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-indigo-200 bg-indigo-50/30 shadow-sm">
+            <div class="text-indigo-800 font-semibold">Akan Dilaksanakan</div>
+            <div class="text-2xl font-extrabold text-indigo-700 mt-1">${cntPlanned}</div>
+            <div class="text-[11px] text-indigo-600/80 mt-0.5">Ujian direncanakan / terjadwal</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-emerald-200 bg-emerald-50/30 shadow-sm">
+            <div class="text-emerald-800 font-semibold">Berlangsung &amp; Selesai</div>
+            <div class="text-2xl font-extrabold text-emerald-700 mt-1">${cntActive + cntDone}</div>
+            <div class="text-[11px] text-emerald-700/80 mt-0.5">${cntActive} aktif • ${cntDone} selesai</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-slate-500 font-semibold">Total LJK Terpindai</div>
+            <div class="text-2xl font-extrabold text-teal-700 mt-1">${omrState.scans.length}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Tersinkron ke Sheet Nilai_OMR</div>
+          </div>
+        </div>
+
+        <!-- Info Fleksibilitas QR Code LJK Lintas-Ujian -->
+        <div class="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="w-9 h-9 rounded-xl bg-emerald-700 text-white flex items-center justify-center text-base shrink-0">♻️</span>
+            <div>
+              <div class="font-extrabold text-emerald-950 text-xs sm:text-sm">Sistem QR Code LJK Fleksibel Lintas-Ujian Aktif</div>
+              <p class="text-[11.5px] text-emerald-900/90 leading-relaxed mt-0.5">
+                Stok <strong>LJK lama</strong> maupun <strong>LJK Universal</strong> tetap dapat langsung digunakan ketika Anda membuat <strong>Ujian Baru</strong> tanpa perlu men-generate atau mencetak ulang LJK. Scanner OpenCV otomatis menyesuaikan geometri fisik LJK dan menilainya menggunakan kunci ujian aktif.
+              </p>
+            </div>
+          </div>
+          <button type="button" id="btnHubPlanExam2" class="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shrink-0 transition">
+            + Rencanakan Ujian
+          </button>
+        </div>
+
+        <!-- Filter Daftar Ujian -->
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap gap-2">
+            ${[
+              ['all', `Semua Aktif (${omrState.exams.length - cntArchived})`],
+              ['planned', `📅 Akan Dilaksanakan (${cntPlanned})`],
+              ['active', `🟢 Sedang Berlangsung (${cntActive})`],
+              ['completed', `✅ Telah Dilaksanakan (${cntDone})`],
+              ['archived', `🗄️ Diarsipkan (${cntArchived})`]
+            ]
+              .map(
+                ([fid, flbl]) => `
+                <button type="button" data-omr-hub-filter="${fid}" class="min-h-[38px] px-3.5 py-2 rounded-xl font-extrabold transition ${
+                  omrState.hubFilter === fid
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }">${flbl}</button>
+              `
+              )
+              .join('')}
+          </div>
+          <div class="text-[11px] text-slate-500 font-semibold">
+            💡 Klik kartu ujian mana saja untuk membuka <strong>Laporan Lengkap</strong> ujian tersebut
+          </div>
+        </div>
+
+        <!-- Daftar Kartu Ujian -->
+        ${
+          visibleExams.length === 0
+            ? `
+            <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-3">
+              <div class="text-base font-extrabold text-slate-800">Belum Ada Ujian pada Kategori Ini</div>
+              <p class="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                Rencanakan ujian harian baru sekarang. Anda dapat mengambil soal otomatis dari database LMS, mengunggah CSV/XLSX, dan langsung menggunakan LJK Universal yang hemat kertas.
+              </p>
+              <div class="flex flex-wrap justify-center gap-2.5 pt-1">
+                <button type="button" id="btnHubEmptyPlan" class="min-h-[42px] px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm transition">
+                  📅 + Rencanakan Ujian Baru Sekarang
+                </button>
+              </div>
+            </div>
+          `
+            : `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              ${visibleExams
+                .map(({ exam: e, eScans, lifecycle, kktp, avg, tuntas, tuntasPct, pgCnt, pgkCnt, isCnt, slots, isSlots }) => {
+                  const isCurrent = activeEx && activeEx.id === e.id;
+                  const sched = norm(e.scheduledDate || (e.config && e.config.scheduledDate));
+                  const clsList = Array.isArray(e.classes) && e.classes.length ? e.classes : ['Semua Kelas'];
+                  return `
+                    <div
+                      data-omr-open-exam="${esc(e.id)}"
+                      class="group cursor-pointer bg-white rounded-2xl border-2 ${isCurrent ? 'border-emerald-500 ring-2 ring-emerald-500/10' : 'border-slate-200 hover:border-emerald-400'} p-5 shadow-sm hover:shadow-md transition space-y-4 flex flex-col justify-between"
+                    >
+                      <div class="space-y-3">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                          ${lifecycleBadge(lifecycle, sched)}
+                          <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 font-mono font-bold text-[10.5px]">
+                            ♻️ LJK ${slots} Slot + ${isSlots} Isian
+                          </span>
+                        </div>
+
+                        <div>
+                          <h4 class="text-base font-extrabold text-slate-900 group-hover:text-emerald-800 transition">
+                            ${esc(e.title)}
+                          </h4>
+                          <div class="text-[11.5px] text-slate-500 font-semibold mt-0.5">
+                            ${esc(e.subject || 'Akidah Akhlak')} • Semester ${esc(e.semester || 'Ganjil')} TP ${esc(e.tahunPelajaran || '2026/2027')} • KKTP ${kktp}
+                          </div>
+                        </div>
+
+                        <div class="flex flex-wrap gap-1.5">
+                          <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 font-bold text-[10.5px]">PG: ${pgCnt}</span>
+                          <span class="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 font-bold text-[10.5px]">PGK: ${pgkCnt}</span>
+                          <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 font-bold text-[10.5px]">Isian: ${isCnt}</span>
+                          <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[10.5px]">
+                            Kelas: ${esc(clsList.slice(0, 6).join(', '))}${clsList.length > 6 ? ` +${clsList.length - 6}` : ''}
+                          </span>
+                        </div>
+
+                        <!-- Statistik Ringkas Laporan pada Kartu Ujian -->
+                        <div class="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-center">
+                          <div>
+                            <div class="text-[10px] font-bold text-slate-500 uppercase">LJK Discan</div>
+                            <div class="text-base font-extrabold text-slate-900 mt-0.5">${eScans.length}</div>
+                          </div>
+                          <div>
+                            <div class="text-[10px] font-bold text-slate-500 uppercase">Rata-Rata</div>
+                            <div class="text-base font-extrabold text-emerald-700 mt-0.5">${eScans.length ? avg : '—'}</div>
+                          </div>
+                          <div>
+                            <div class="text-[10px] font-bold text-slate-500 uppercase">Tuntas KKTP</div>
+                            <div class="text-base font-extrabold text-indigo-700 mt-0.5">${eScans.length ? `${tuntas} (${tuntasPct}%)` : '—'}</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Baris Tombol Aksi Cepat Kartu -->
+                      <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                        <button type="button" data-omr-card-action="recap:${esc(e.id)}" class="min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold inline-flex items-center gap-1.5 transition">
+                          📊 Buka Laporan Ujian
+                        </button>
+                        <div class="flex flex-wrap gap-1.5">
+                          <button type="button" data-omr-card-action="scan:${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 font-bold transition">
+                            📷 Scan
+                          </button>
+                          <button type="button" data-omr-card-action="print:${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-bold transition">
+                            📄 Soal &amp; LJK
+                          </button>
+                          <button type="button" data-omr-card-action="config:${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition">
+                            ⚙️ Edit
+                          </button>
+                          <button type="button" data-omr-card-archive="${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl ${lifecycle === 'archived' ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'} font-bold transition" title="${lifecycle === 'archived' ? 'Pulihkan dari Arsip' : 'Arsipkan Ujian'}">
+                            ${lifecycle === 'archived' ? '♻️ Pulihkan' : '🗄️ Arsip'}
+                          </button>
+                          <button type="button" data-omr-card-delete="${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold transition" title="Hapus Ujian">
+                            🗑️
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
         }
       </div>
     `;
@@ -260,6 +536,22 @@
                 <select id="omrSem" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold">
                   <option value="Ganjil" ${ex.semester === 'Ganjil' ? 'selected' : ''}>Ganjil (I)</option>
                   <option value="Genap" ${ex.semester === 'Genap' ? 'selected' : ''}>Genap (II)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-indigo-800 mb-1">📅 Tanggal Pelaksanaan</label>
+                <input type="date" id="omrScheduledDate" value="${esc(ex.scheduledDate || cfg.scheduledDate || '')}" class="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/30 font-bold" />
+              </div>
+              <div>
+                <label class="block font-bold text-indigo-800 mb-1">Status Pelaksanaan Ujian</label>
+                <select id="omrExamStatus" class="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/30 font-bold">
+                  <option value="direncanakan" ${(ex.examStatus || cfg.examStatus) === 'direncanakan' ? 'selected' : ''}>📅 Akan Dilaksanakan (Direncanakan)</option>
+                  <option value="berlangsung" ${(!ex.examStatus && !cfg.examStatus) || (ex.examStatus || cfg.examStatus) === 'berlangsung' ? 'selected' : ''}>🟢 Sedang Berlangsung</option>
+                  <option value="selesai" ${(ex.examStatus || cfg.examStatus) === 'selesai' ? 'selected' : ''}>✅ Telah Dilaksanakan (Selesai)</option>
+                  <option value="arsip" ${(ex.examStatus || cfg.examStatus) === 'arsip' ? 'selected' : ''}>🗄️ Diarsipkan</option>
                 </select>
               </div>
             </div>
@@ -470,13 +762,13 @@
                   <span class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold">Isian Singkat: ${cntIs}</span>
                 </div>
               </div>
-              <div class="flex flex-wrap gap-1.5">
-                <button type="button" id="btnOmrDlTemplate" class="px-2.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 font-bold">⬇ Template CSV</button>
-                <label class="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-extrabold cursor-pointer">
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="btnOmrDlTemplate" class="min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 font-bold inline-flex items-center gap-1.5 transition">⬇ Template CSV</button>
+                <label class="min-h-[38px] px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-extrabold cursor-pointer inline-flex items-center gap-1.5 transition">
                   📤 Upload CSV / XLSX
                   <input type="file" id="omrUploadBankFile" accept=".csv,.xlsx,.xls" class="hidden" />
                 </label>
-                <button type="button" id="btnOmrAddManualQ" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold">
+                <button type="button" id="btnOmrAddManualQ" class="min-h-[38px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold inline-flex items-center gap-1.5 transition">
                   + Tambah Soal Manual
                 </button>
               </div>
@@ -552,38 +844,71 @@
     const layout = (ex.layout && ex.layout.version === 'omr-layout-v2')
       ? ex.layout
       : window.OmrEngine.computeLjkLayout(ex.config, omrState.classCfg);
-    const previewSvg = window.OmrEngine.renderLjkSvg(ex, layout, { kelas: omrState.printKelas || '', classCfg: omrState.classCfg, halfIdx: 1 });
+    const previewSvg = window.OmrEngine.renderLjkSvg(ex, layout, {
+      kelas: omrState.printKelas || '',
+      classCfg: omrState.classCfg,
+      halfIdx: 1,
+      universalQr: omrState.printUniversalQr,
+      universalHeader: omrState.printUniversalQr
+    });
     const allClasses = (ex.classes && ex.classes.length) ? ex.classes : window.OmrEngine.listEffectiveClasses(omrState.classCfg);
 
     return `
       <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <!-- Kiri: Kontrol Cetak Soal Acak & Cetak LJK Dinamis -->
+        <!-- Kiri: Kontrol Cetak Soal Acak & Generator PDF LJK Dinamis (jsPDF) -->
         <div class="xl:col-span-6 space-y-5 text-xs">
-          <!-- Cetak LJK -->
+          <!-- Generator PDF LJK via jsPDF -->
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3.5">
-            <h4 class="text-sm font-extrabold text-slate-900 border-b pb-2">🖨 1. Cetak / Export PDF LJK Dinamis (Siap Scan Web OMR)</h4>
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+              <h4 class="text-sm font-extrabold text-slate-900">🖨 1. Generator PDF LJK Vektor (jsPDF • Siap Scan OpenCV.js)</h4>
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10.5px] font-extrabold">Offset Kanan 148.5mm</span>
+            </div>
             <p class="text-slate-600 leading-relaxed">
-              LJK versi rapi ini dilengkapi <strong>4 Fiducial Sudut</strong>, <strong>QR Code Sesi</strong>, <strong>No. Absen OMR (00–99)</strong>, <strong>Bulatan OMR Kelas (${(layout.classOmr?.grades || []).map((g) => g.label).join('/')}) &amp; Cabang (${(layout.classOmr?.branches || []).map((b) => b.label).join(', ')})</strong>, <strong>${layout.pgPgkSlots} Blok 5×5 (ABCDE×PQRST)</strong>, dan <strong>${layout.isianSlots} Kotak Isian Singkat</strong>.
+              Dilengkapi <strong>4 Fiducial Sudut</strong> patokan OpenCV, <strong>QR Code Fleksibel</strong>, <strong>No. Absen OMR (00–99)</strong>, <strong>Bulatan Kelas (${(layout.classOmr?.grades || []).map((g) => g.label).join('/')}) &amp; Cabang (${(layout.classOmr?.branches || []).map((b) => b.label).join(', ')})</strong>, <strong>${layout.pgPgkSlots} Matriks Kode Unik (A–E × P–T)</strong>, dan <strong>${layout.isianSlots} Bounding Box Isian Singkat</strong>.
             </p>
+
+            <!-- Opsi QR Universal Lintas-Ujian -->
+            <label class="p-3 rounded-xl bg-emerald-50/75 border border-emerald-200 flex items-start gap-2.5 cursor-pointer">
+              <input type="checkbox" id="omrPrintUniversalQr" ${omrState.printUniversalQr ? 'checked' : ''} class="mt-0.5 w-4 h-4 rounded text-emerald-700" />
+              <div>
+                <div class="font-extrabold text-emerald-950">♻️ Gunakan QR Code Universal Fleksibel (Rekomendasi Hemat Kertas)</div>
+                <div class="text-[11px] text-emerald-800 leading-snug mt-0.5">
+                  LJK dicetak tanpa mengunci pada 1 ID ujian sehingga sisa stok LJK ini dapat dipakai langsung pada seluruh ulangan berikutnya tanpa generate ulang.
+                </div>
+              </div>
+            </label>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label class="block font-bold text-slate-700 mb-1">Cetak Label Kelas (Opsional — Biarkan Kosong untuk LJK Universal)</label>
+                <label class="block font-bold text-slate-700 mb-1">Cetak Label Kelas (Opsional)</label>
                 <select id="omrPrintKelas" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold">
                   <option value="">Universal — Siswa Hitamkan Bulatan Kelas &amp; Cabang</option>
                   ${allClasses.map((k) => `<option value="${esc(k)}" ${omrState.printKelas === k ? 'selected' : ''}>Khusus ${esc(k)}</option>`).join('')}
                 </select>
               </div>
               <div>
-                <label class="block font-bold text-slate-700 mb-1">Jumlah Eksemplar LJK Dicetak</label>
-                <input type="number" id="omrPrintCopies" min="1" max="40" value="${omrState.printCopies}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-extrabold" />
+                <label class="block font-bold text-slate-700 mb-1">Jumlah Eksemplar LJK</label>
+                <input type="number" id="omrPrintCopies" min="1" max="80" value="${omrState.printCopies}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-extrabold" />
               </div>
             </div>
-            <div class="flex flex-wrap gap-2 pt-1">
-              <button type="button" id="btnOmrPrintSplit2" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm">
-                🖨 Cetak / PDF LJK (A4 Dibagi 2 — Hemat Kertas)
+
+            <!-- Tombol Utama Download PDF via jsPDF -->
+            <div class="flex flex-wrap gap-2.5 pt-1">
+              <button type="button" id="btnOmrJsPdfSplit2" class="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm transition">
+                ⬇ Download PDF LJK — A4 Dibagi 2 (jsPDF)
               </button>
-              <button type="button" id="btnOmrPrintFull" class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold">
-                🖨 Mode A4 Penuh
+              <button type="button" id="btnOmrJsPdfFull" class="min-h-[44px] py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold transition">
+                ⬇ PDF A4 Penuh
+              </button>
+            </div>
+
+            <!-- Opsi Cetak Langsung via Dialog Print Browser -->
+            <div class="flex flex-wrap gap-2 pt-1 border-t border-slate-100">
+              <button type="button" id="btnOmrPrintSplit2" class="flex-1 min-h-[38px] py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold transition">
+                🖨 Dialog Cetak Browser (A4÷2)
+              </button>
+              <button type="button" id="btnOmrPrintFull" class="min-h-[38px] py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold transition">
+                🖨 Dialog Cetak (A4 Penuh)
               </button>
             </div>
           </div>
@@ -606,14 +931,14 @@
                 <input type="checkbox" id="omrPrintGuide" ${omrState.printIncludeGuide ? 'checked' : ''} class="rounded text-emerald-700" /> Sertakan Kop &amp; Petunjuk
               </label>
             </div>
-            <div class="flex flex-wrap gap-2">
-              <button type="button" id="btnOmrPrintQuestions" ${qs.length === 0 ? 'disabled' : ''} class="flex-1 py-2.5 px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold shadow-sm ${qs.length === 0 ? 'opacity-50' : ''}">
+            <div class="flex flex-wrap gap-2.5">
+              <button type="button" id="btnOmrPrintQuestions" ${qs.length === 0 ? 'disabled' : ''} class="flex-1 min-h-[42px] py-2.5 px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold shadow-sm transition ${qs.length === 0 ? 'opacity-50' : ''}">
                 🖨 Cetak / PDF Lembar Soal Acak (${qs.length} Soal)
               </button>
-              <button type="button" id="btnOmrRegenCodes" ${qs.length === 0 ? 'disabled' : ''} class="py-2.5 px-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 font-bold">
+              <button type="button" id="btnOmrRegenCodes" ${qs.length === 0 ? 'disabled' : ''} class="min-h-[42px] py-2.5 px-3.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold transition">
                 🔀 Acak Ulang Kode
               </button>
-              <button type="button" id="btnOmrExportKeyCsv" ${qs.length === 0 ? 'disabled' : ''} class="py-2.5 px-3 rounded-xl border border-slate-300 font-bold">
+              <button type="button" id="btnOmrExportKeyCsv" ${qs.length === 0 ? 'disabled' : ''} class="min-h-[42px] py-2.5 px-3.5 rounded-xl border border-slate-300 hover:bg-slate-50 font-bold transition">
                 ⬇ Kunci CSV
               </button>
             </div>
@@ -916,10 +1241,15 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
             <div>
-              <h4 class="text-sm font-extrabold text-slate-900">📷 Pemindai LJK OMR Langsung via Web (Kamera &amp; Upload Foto)</h4>
-              <p class="text-slate-500 mt-0.5">Otomatis mendeteksi QR, 4 sudut fiducial, Kelas &amp; Absen OMR, memotong setiap nomor ke lingkaran interaktif 5×5, serta menyimpan otomatis LJK valid.</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <h4 class="text-sm font-extrabold text-slate-900">📷 Pemindai LJK Real-Time (OpenCV.js WebAssembly + jsQR)</h4>
+                <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold ${window.OmrScanner.isOpenCvReady() ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                  ${window.OmrScanner.isOpenCvReady() ? '🟢 OpenCV.js WASM Aktif' : '🟡 Homografi Siap (OpenCV Memuat)'}
+                </span>
+              </div>
+              <p class="text-slate-500 mt-0.5">Otomatis mendeteksi 4 fiducial sudut (<code>cv.findContours</code>), meluruskan LJK miring (<code>cv.warpPerspective</code>), menerima LJK lama/universal, memotong PNG Isian Singkat ke Google Drive, dan mencatat nilai ke Sheet <strong>Nilai_OMR</strong>.</p>
             </div>
-            <button type="button" id="btnOmrSimScan" ${(ex.questions || []).length === 0 ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold ${(ex.questions || []).length === 0 ? 'opacity-50' : ''}">
+            <button type="button" id="btnOmrSimScan" ${(ex.questions || []).length === 0 ? 'disabled' : ''} class="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold transition ${(ex.questions || []).length === 0 ? 'opacity-50' : ''}">
               🧪 Uji Scan LJK Simulasi (1-Klik)
             </button>
           </div>
@@ -940,11 +1270,11 @@
                 ${allClasses.map((k) => `<option value="${esc(k)}" ${omrState.scanKelas === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
               </select>
             </div>
-            <div class="sm:col-span-5 flex gap-2">
-              <button type="button" id="btnOmrToggleCam" class="flex-1 py-2 px-3 rounded-xl ${omrState.cameraActive ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-700 hover:bg-emerald-800'} text-white font-extrabold shadow-sm">
+            <div class="sm:col-span-5 flex gap-2.5">
+              <button type="button" id="btnOmrToggleCam" class="flex-1 min-h-[42px] py-2.5 px-4 rounded-xl ${omrState.cameraActive ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-700 hover:bg-emerald-800'} text-white font-extrabold shadow-sm inline-flex items-center justify-center gap-1.5 transition">
                 ${omrState.cameraActive ? '⏹ Matikan Kamera' : '📷 Nyalakan Kamera'}
               </button>
-              <label class="py-2 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold cursor-pointer shadow-sm">
+              <label class="min-h-[42px] py-2.5 px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold cursor-pointer shadow-sm inline-flex items-center justify-center gap-1.5 transition">
                 📁 Upload Foto
                 <input type="file" id="omrUploadPhoto" accept="image/*" class="hidden" />
               </label>
@@ -965,15 +1295,25 @@
             </div>
           </div>
 
-          <!-- Area Video Kamera Live -->
+          <!-- Area Video Kamera Belakang Real-Time + Hidden Processing Canvas + Live HUD Overlay -->
           <div id="omrCameraWrap" class="${omrState.cameraActive ? '' : 'hidden'} relative rounded-2xl overflow-hidden bg-slate-950 border-2 border-emerald-500 max-w-2xl mx-auto">
-            <video id="omrVideoEl" autoplay playsinline muted class="w-full max-h-[420px] object-contain mx-auto"></video>
-            <div class="pointer-events-none absolute inset-5 border-2 border-dashed border-emerald-400/80 rounded-xl flex items-end justify-center pb-2">
-              <span class="px-3 py-1 rounded-full bg-slate-900/75 text-emerald-200 text-[11px] font-bold">Pastikan keempat kotak hitam sudut LJK masuk dalam bingkai</span>
+            <div class="relative">
+              <video id="omrVideoEl" autoplay playsinline muted class="w-full max-h-[440px] object-contain mx-auto block"></video>
+              <canvas id="omrLiveOverlayCanvas" class="pointer-events-none absolute inset-0 w-full h-full object-contain"></canvas>
+              <canvas id="omrHiddenProcCanvas" class="hidden"></canvas>
+              <div class="pointer-events-none absolute inset-4 border-2 border-dashed border-emerald-400/70 rounded-xl flex items-end justify-center pb-2">
+                <span id="omrLiveHudStatus" class="px-3 py-1 rounded-full bg-slate-900/85 text-emerald-200 text-[11px] font-bold">
+                  Arahkan kamera belakang ke 4 kotak hitam sudut LJK...
+                </span>
+              </div>
             </div>
-            <div class="p-3 bg-slate-900 flex justify-center gap-3">
-              <button type="button" id="btnOmrCaptureNow" class="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-extrabold text-sm shadow-lg">
-                📸 Jepret &amp; Pindai LJK Sekarang
+            <div class="p-3 bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+              <label class="inline-flex items-center gap-2 text-emerald-100 text-xs font-bold cursor-pointer">
+                <input type="checkbox" id="omrLiveAutoCapToggle" ${omrState.liveAutoCapture ? 'checked' : ''} class="w-4 h-4 rounded text-emerald-500" />
+                <span>🎯 Auto-Pindai Real-Time Saat 4 Fiducial Stabil</span>
+              </label>
+              <button type="button" id="btnOmrCaptureNow" class="min-h-[40px] px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-extrabold text-xs sm:text-sm shadow-lg transition">
+                📸 Jepret &amp; Pindai Manual
               </button>
             </div>
           </div>
@@ -1026,8 +1366,15 @@
                           <div class="flex flex-wrap items-center gap-1.5">
                             <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-extrabold">${esc(sp.panelLabel || 'Hasil Scan')}</span>
                             <span class="px-2 py-0.5 rounded-full ${sp.autoDetected ? 'bg-blue-50 text-blue-800' : 'bg-amber-100 text-amber-900'} font-bold text-[11px]">
-                              ${sp.autoDetected ? '✓ 4 Fiducial Terdeteksi' : `⚠ Fiducial: ${sp.foundCount}/4`}
+                              ${sp.autoDetected ? `✓ 4 Fiducial (${esc(sp.cvEngine || 'opencv')})` : `⚠ Fiducial: ${sp.foundCount}/4`}
                             </span>
+                            ${
+                              sp.qrCompatibility && sp.qrCompatibility.reusedCrossExam
+                                ? `<span class="px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold text-[11px]">
+                                    ♻️ LJK Fleksibel (${sp.qrCompatibility.mode === 'universal' ? 'QR Universal' : 'LJK Ujian Lama'} • ${sp.qrCompatibility.physicalSlots} Slot)
+                                  </span>`
+                                : ''
+                            }
                             <span class="px-2 py-0.5 rounded-full ${sp.detectedKelas ? 'bg-purple-100 text-purple-900' : 'bg-amber-100 text-amber-900'} font-bold text-[11px]">
                               ${sp.detectedKelas ? `✓ Kelas OMR: ${esc(sp.detectedKelas)} (${esc(sp.detectedGrade)}•${esc(sp.detectedBranch)})` : '⚠ Bulatan Kelas Belum Lengkap'}
                             </span>
@@ -1179,7 +1526,7 @@
     `;
   }
 
-  /* ===================== SUB-TAB 4: REKAP NILAI & KOREKSI MANUAL ===================== */
+  /* ===================== SUB-TAB 4: LAPORAN LENGKAP UJIAN & REKAP NILAI ===================== */
   function renderRecapSubTab(host, activeEx) {
     const allClasses = window.OmrEngine.listEffectiveClasses(omrState.classCfg);
     const ruleExam = omrState.recapExamId !== 'all'
@@ -1190,56 +1537,243 @@
       if (omrState.recapKelas !== 'all' && norm(s.kelas).toUpperCase() !== norm(omrState.recapKelas).toUpperCase()) return false;
       return true;
     });
+    const kktp = Number((ruleExam && ruleExam.config && ruleExam.config.kktp) || 75);
     const scores = filtered.map((s) => Number(s.totalScore || 0));
     const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
     const maxS = scores.length ? Math.max(...scores) : 0;
     const minS = scores.length ? Math.min(...scores) : 0;
+    const tuntasCnt = scores.filter((v) => v >= kktp).length;
+    const remedialCnt = scores.length - tuntasCnt;
+    const tuntasPct = scores.length ? Math.round((tuntasCnt / scores.length) * 100) : 0;
     const dupCnt = filtered.filter((s) => (s.duplicates || []).length > 0).length;
 
+    // 1. Rekap Ringkasan Per Kelas untuk Laporan Ujian
+    const examAllScans = omrState.recapExamId !== 'all'
+      ? omrState.scans.filter((s) => s.examId === omrState.recapExamId)
+      : omrState.scans;
+    const byClassMap = {};
+    examAllScans.forEach((s) => {
+      const k = norm(s.kelas) || 'Tanpa Kelas';
+      if (!byClassMap[k]) byClassMap[k] = [];
+      byClassMap[k].push(Number(s.totalScore || 0));
+    });
+    const classSummaryRows = Object.keys(byClassMap).sort().map((k) => {
+      const arr = byClassMap[k];
+      const cAvg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+      const cTuntas = arr.filter((v) => v >= kktp).length;
+      return { kelas: k, count: arr.length, avg: cAvg, tuntas: cTuntas, remedial: arr.length - cTuntas, pct: Math.round((cTuntas / arr.length) * 100) };
+    });
+
+    // 2. Analisis Daya Serap Butir Soal per Kode Unik (khusus saat melihat 1 ujian spesifik)
+    const targetExamForItems = omrState.recapExamId !== 'all'
+      ? omrState.exams.find((e) => e.id === omrState.recapExamId)
+      : (omrState.exams.length === 1 ? omrState.exams[0] : null);
+    const itemStats = targetExamForItems
+      ? (targetExamForItems.questions || []).filter((q) => q.qType !== 'isian').map((q) => {
+          let dijawab = 0, benar = 0, parsial = 0, salah = 0;
+          filtered.forEach((s) => {
+            (s.details || []).forEach((d) => {
+              if (d.code === q.code && d.status !== 'kosong') {
+                dijawab++;
+                if (d.status === 'benar') benar++;
+                else if (d.status === 'parsial') parsial++;
+                else salah++;
+              }
+            });
+          });
+          const serap = dijawab ? Math.round(((benar + parsial * 0.5) / dijawab) * 100) : 0;
+          return { q, dijawab, benar, parsial, salah, serap };
+        })
+      : [];
+
+    const sched = ruleExam ? norm(ruleExam.scheduledDate || (ruleExam.config && ruleExam.config.scheduledDate)) : '';
+    const curStatus = ruleExam ? norm(ruleExam.examStatus || (ruleExam.config && ruleExam.config.examStatus) || 'berlangsung') : 'berlangsung';
+
     return `
-      <div class="space-y-4 text-xs">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="space-y-5 text-xs">
+        <!-- Header Laporan Ujian Terpilih -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" data-omr-sub="hub" class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold transition">
+                ← Daftar Semua Ujian
+              </button>
+              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-extrabold text-[11px]">
+                📊 Laporan Lengkap Ujian OMR
+              </span>
+              ${sched ? `<span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px]">📅 ${esc(fmtShortDate(sched))}</span>` : ''}
+            </div>
+            <h4 class="text-base sm:text-lg font-extrabold text-slate-900 pt-1">
+              ${omrState.recapExamId === 'all' ? `Rekap Gabungan Seluruh Paket Ujian (${omrState.exams.length} Paket)` : esc((ruleExam && ruleExam.title) || 'Laporan Ujian')}
+            </h4>
+            ${
+              ruleExam && omrState.recapExamId !== 'all'
+                ? `<p class="text-slate-500 font-semibold">${esc(ruleExam.subject || 'Akidah Akhlak')} • Semester ${esc(ruleExam.semester || 'Ganjil')} TP ${esc(ruleExam.tahunPelajaran || '2026/2027')} • ${(ruleExam.questions || []).length} Soal • KKTP ${kktp}</p>`
+                : '<p class="text-slate-500">Pilih ujian tertentu pada filter di bawah untuk melihat analisis butir soal per kode unik.</p>'
+            }
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            ${
+              ruleExam && ruleExam.id && omrState.recapExamId !== 'all'
+                ? `
+                <select id="omrQuickLifecycleSelect" class="min-h-[40px] px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/50 text-indigo-950 font-extrabold">
+                  <option value="direncanakan" ${curStatus === 'direncanakan' ? 'selected' : ''}>📅 Status: Akan Dilaksanakan</option>
+                  <option value="berlangsung" ${curStatus === 'berlangsung' ? 'selected' : ''}>🟢 Status: Sedang Berlangsung</option>
+                  <option value="selesai" ${curStatus === 'selesai' ? 'selected' : ''}>✅ Status: Telah Dilaksanakan</option>
+                  <option value="arsip" ${curStatus === 'arsip' ? 'selected' : ''}>🗄️ Status: Diarsipkan</option>
+                </select>
+                `
+                : ''
+            }
+            <button type="button" data-omr-sub="scan" class="min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold transition">
+              📷 Scan LJK Ujian Ini
+            </button>
+            <button type="button" id="btnOmrExportRecapCsv" class="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold transition">
+              ⬇ Ekspor CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- 6 Kartu KPI Laporan Ujian -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-slate-500 font-semibold">Total LJK Terpindai</div>
+            <div class="text-slate-500 font-semibold">Peserta Discan</div>
             <div class="text-2xl font-extrabold text-slate-900 mt-1">${filtered.length}</div>
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
             <div class="text-slate-500 font-semibold">Rata-Rata Nilai</div>
             <div class="text-2xl font-extrabold text-emerald-700 mt-1">${avg}</div>
           </div>
+          <div class="bg-white p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 shadow-sm">
+            <div class="text-emerald-800 font-semibold">Tuntas (≥ ${kktp})</div>
+            <div class="text-2xl font-extrabold text-emerald-700 mt-1">${tuntasCnt} <span class="text-xs">(${tuntasPct}%)</span></div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-sm">
+            <div class="text-amber-800 font-semibold">Remedial (&lt; ${kktp})</div>
+            <div class="text-2xl font-extrabold text-amber-700 mt-1">${remedialCnt}</div>
+          </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-slate-500 font-semibold">Tertinggi / Terendah</div>
+            <div class="text-slate-500 font-semibold">Max / Min</div>
             <div class="text-2xl font-extrabold text-indigo-700 mt-1">${maxS} / ${minS}</div>
           </div>
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-slate-500 font-semibold">Kode Duplikat Terdeteksi</div>
+            <div class="text-slate-500 font-semibold">Kode Duplikat</div>
             <div class="text-2xl font-extrabold ${dupCnt ? 'text-rose-600' : 'text-slate-400'} mt-1">${dupCnt}</div>
           </div>
         </div>
 
+        <!-- Ringkasan Ketuntasan Per Kelas -->
+        ${
+          classSummaryRows.length > 0
+            ? `
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h5 class="text-xs sm:text-sm font-extrabold text-slate-900">🏫 Rekapitulasi Capaian &amp; Ketuntasan Per Kelas</h5>
+                <span class="text-[11px] text-slate-500">Klik kartu kelas untuk memfilter daftar siswa</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                ${classSummaryRows
+                  .map(
+                    (cr) => `
+                    <button
+                      type="button"
+                      data-omr-quick-cls="${esc(cr.kelas)}"
+                      class="text-left p-3 rounded-xl border transition ${
+                        norm(omrState.recapKelas).toUpperCase() === norm(cr.kelas).toUpperCase()
+                          ? 'border-emerald-500 bg-emerald-50/70'
+                          : 'border-slate-200 bg-slate-50/60 hover:bg-white'
+                      }"
+                    >
+                      <div class="flex items-center justify-between">
+                        <span class="font-extrabold text-slate-900">${esc(cr.kelas)}</span>
+                        <span class="text-[10.5px] font-bold text-slate-500">${cr.count} siswa</span>
+                      </div>
+                      <div class="mt-1 text-base font-extrabold text-emerald-700">Rata-rata ${cr.avg}</div>
+                      <div class="text-[10.5px] text-slate-600 mt-0.5">Tuntas ${cr.tuntas} (${cr.pct}%) • Remidi ${cr.remedial}</div>
+                    </button>
+                  `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+            : ''
+        }
+
+        <!-- Analisis Daya Serap Butir Soal per Kode Unik PQRST -->
+        ${
+          itemStats.length > 0
+            ? `
+            <details class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <summary class="px-5 py-3.5 cursor-pointer bg-slate-50 hover:bg-slate-100 flex flex-wrap items-center justify-between gap-2 list-none">
+                <div>
+                  <span class="font-extrabold text-slate-900 text-xs sm:text-sm">🔬 Laporan Analisis Daya Serap Butir Soal (${itemStats.length} Kode Unik PQRST)</span>
+                  <span class="block text-[11px] text-slate-500">Menampilkan tingkat keterjawaban dan ketepatan setiap soal acak berdasarkan hasil scan siswa</span>
+                </div>
+                <span class="px-3 py-1 rounded-lg bg-slate-800 text-white font-bold text-[11px]">▾ Lihat Analisis Soal</span>
+              </summary>
+              <div class="max-h-80 overflow-y-auto border-t border-slate-200">
+                <table class="w-full text-left border-collapse text-[11.5px]">
+                  <thead class="bg-slate-50 border-b sticky top-0">
+                    <tr class="text-[10.5px] font-extrabold uppercase text-slate-500">
+                      <th class="py-2.5 px-4">Kode LJK</th>
+                      <th class="py-2.5 px-2">Tipe</th>
+                      <th class="py-2.5 px-3">Pertanyaan</th>
+                      <th class="py-2.5 px-2 text-center">Dijawab</th>
+                      <th class="py-2.5 px-2 text-center">Benar</th>
+                      <th class="py-2.5 px-2 text-center">Salah</th>
+                      <th class="py-2.5 px-4 text-right">Daya Serap</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${itemStats
+                      .map(
+                        ({ q, dijawab, benar, parsial, salah, serap }) => `
+                        <tr class="hover:bg-slate-50">
+                          <td class="py-2 px-4 font-mono font-extrabold text-slate-900 whitespace-nowrap">${esc(q.codeDisplay || q.code)}</td>
+                          <td class="py-2 px-2 uppercase font-bold">${esc(q.qType)}</td>
+                          <td class="py-2 px-3 text-slate-700 truncate max-w-xs">${esc(q.text)}</td>
+                          <td class="py-2 px-2 text-center font-bold">${dijawab}</td>
+                          <td class="py-2 px-2 text-center text-emerald-700 font-bold">${benar}${parsial ? ` (+${parsial}p)` : ''}</td>
+                          <td class="py-2 px-2 text-center text-rose-600 font-bold">${salah}</td>
+                          <td class="py-2 px-4 text-right font-extrabold ${serap >= 75 ? 'text-emerald-700' : serap >= 50 ? 'text-amber-700' : 'text-rose-700'}">${dijawab ? `${serap}%` : '—'}</td>
+                        </tr>
+                      `
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          `
+            : ''
+        }
+
         <!-- Panel Edit Ketentuan Nilai & Kuota Minimal Soal untuk Hitung Ulang Seluruh Rekap -->
         ${renderPostScanRulesCard(ruleExam)}
 
+        <!-- Tabel Lengkap Nilai Siswa & Link Crop Isian Google Drive -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2.5">
             <div class="flex flex-wrap gap-2">
-              <select id="omrRecapExamFilter" class="px-3 py-2 rounded-xl border border-slate-300 font-bold">
+              <select id="omrRecapExamFilter" class="min-h-[38px] px-3 py-2 rounded-xl border border-slate-300 font-bold">
                 <option value="all">Semua Paket Ulangan (${omrState.exams.length})</option>
                 ${omrState.exams.map((e) => `<option value="${esc(e.id)}" ${omrState.recapExamId === e.id ? 'selected' : ''}>${esc(e.title)}</option>`).join('')}
               </select>
-              <select id="omrRecapKelasFilter" class="px-3 py-2 rounded-xl border border-slate-300 font-bold">
+              <select id="omrRecapKelasFilter" class="min-h-[38px] px-3 py-2 rounded-xl border border-slate-300 font-bold">
                 <option value="all">Semua Kelas</option>
                 ${allClasses.map((k) => `<option value="${esc(k)}" ${omrState.recapKelas === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
               </select>
             </div>
-            <button type="button" id="btnOmrExportRecapCsv" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold">
-              ⬇ Ekspor Rekap Nilai OMR (.CSV)
-            </button>
+            <div class="text-[11px] text-slate-500 font-semibold">
+              Menampilkan <strong>${filtered.length}</strong> hasil pemindaian siswa
+            </div>
           </div>
 
           ${
             filtered.length === 0
-              ? '<div class="p-10 text-center text-slate-400">Belum ada hasil pemindaian LJK tersimpan untuk filter ini.</div>'
+              ? '<div class="p-10 text-center text-slate-400">Belum ada hasil pemindaian LJK tersimpan untuk ujian/kelas ini. Klik <strong>📷 Scan LJK Ujian Ini</strong> untuk mulai memindai.</div>'
               : `
             <div class="overflow-x-auto">
               <table class="w-full text-left border-collapse">
@@ -1251,7 +1785,7 @@
                     <th class="py-3 px-2 text-center">PG</th>
                     <th class="py-3 px-2 text-center">PGK</th>
                     <th class="py-3 px-2 text-center">Isian</th>
-                    <th class="py-3 px-2 text-center">Duplikat / Kuota</th>
+                    <th class="py-3 px-2 text-center">Status / Crop</th>
                     <th class="py-3 px-3 text-center">Nilai Akhir</th>
                     <th class="py-3 px-4 text-right">Aksi</th>
                   </tr>
@@ -1260,8 +1794,10 @@
                   ${filtered
                     .map((s) => {
                       const ex = omrState.exams.find((x) => x.id === s.examId);
-                      const kktp = Number((ex && ex.config && ex.config.kktp) || 75);
+                      const rowKktp = Number((ex && ex.config && ex.config.kktp) || 75);
                       const qPenCnt = (s.details || []).filter((d) => d.status === 'penalti_kuota').length;
+                      const isPass = Number(s.totalScore) >= rowKktp;
+                      const hasDriveCrop = s.isianCropDriveUrl && /^https?:\/\//i.test(s.isianCropDriveUrl);
                       return `
                         <tr class="hover:bg-slate-50">
                           <td class="py-3 px-4">
@@ -1274,14 +1810,15 @@
                           <td class="py-3 px-2 text-center">${s.pgkScore}</td>
                           <td class="py-3 px-2 text-center">${s.isianScore}</td>
                           <td class="py-3 px-2 text-center space-x-1">
+                            <span class="px-2 py-0.5 rounded-full font-bold text-[10px] ${isPass ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">${isPass ? 'Tuntas' : 'Remedial'}</span>
                             ${(s.duplicates || []).length ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">Dup:${s.duplicates.length}</span>` : ''}
                             ${qPenCnt ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 font-bold">Kuota:-${qPenCnt}</span>` : ''}
-                            ${!(s.duplicates || []).length && !qPenCnt ? '0' : ''}
+                            ${hasDriveCrop ? `<a href="${esc(s.isianCropDriveUrl)}" target="_blank" rel="noopener" class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold hover:underline" title="Buka PNG Crop Isian Singkat di Google Drive">🖼 Crop</a>` : ''}
                           </td>
-                          <td class="py-3 px-3 text-center font-extrabold text-base ${Number(s.totalScore) >= kktp ? 'text-emerald-700' : 'text-amber-700'}">${s.totalScore}</td>
+                          <td class="py-3 px-3 text-center font-extrabold text-base ${isPass ? 'text-emerald-700' : 'text-amber-700'}">${s.totalScore}</td>
                           <td class="py-3 px-4 text-right whitespace-nowrap space-x-1">
-                            <button type="button" data-omr-override-scan="${esc(s.id)}" class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold">✏️ Koreksi</button>
-                            <button type="button" data-omr-del-scan="${esc(s.id)}" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">🗑️</button>
+                            <button type="button" data-omr-override-scan="${esc(s.id)}" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold transition">✏️ Koreksi</button>
+                            <button type="button" data-omr-del-scan="${esc(s.id)}" class="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold transition">🗑️</button>
                           </td>
                         </tr>
                       `;
@@ -1305,11 +1842,15 @@
       ex.subject = norm(val('omrSubject', ex.subject));
       ex.tahunPelajaran = norm(val('omrTP', ex.tahunPelajaran));
       ex.semester = norm(val('omrSem', ex.semester));
+      ex.scheduledDate = norm(val('omrScheduledDate', ex.scheduledDate || ''));
+      ex.examStatus = norm(val('omrExamStatus', ex.examStatus || 'berlangsung'));
       ex.classes = Array.from(document.querySelectorAll('input[name="omrExamClass"]:checked')).map((c) => c.value);
       const slotsVal = Number(val('omrSlotsPgPgk', 20));
       ex.config = {
         ...(ex.config || {}),
         author: norm(val('omrAuthor', 'Azzam Ghufrani, BA')),
+        scheduledDate: ex.scheduledDate,
+        examStatus: ex.examStatus,
         pgPgkSlots: slotsVal,
         totalObjTarget: Number(val('omrTotalObjTarget', slotsVal)),
         targetPgCount: Number(val('omrTargetPg', 15)),
@@ -1471,6 +2012,7 @@
         details: sc.details || [],
         decodedBlocks: cleanBlocks,
         isianReview: sp.isianReview || [],
+        base64_crop_isian_singkat: sp.isianCropUrl || '',
         overrideNote: options.isAuto ? 'Tersimpan otomatis (identitas lengkap & valid)' : (options.note || '')
       };
       const res = await window.LmsApi.callApi('t_omrSaveScan', { scan: payloadScan });
@@ -2013,6 +2555,171 @@
     renderOvModal();
   }
 
+  /* ===================== MODAL PERENCANAAN UJIAN BARU (KOMPATIBEL LJK LAMA) ===================== */
+  function openPlanExamModal(host) {
+    const clsCfg = omrState.classCfg || window.OmrEngine.defaultClassConfig();
+    const allClasses = window.OmrEngine.listEffectiveClasses(clsCfg);
+    const activeSem = (host && host.semesters || []).find((s) => s.status === 'aktif');
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    // Ambil profil slot dari LJK ujian terakhir agar LJK lama otomatis 100% cocok tanpa cetak ulang!
+    const lastExam = omrState.exams[0] || null;
+    const defSlots = Number((lastExam && lastExam.config && lastExam.config.pgPgkSlots) || 20);
+    const defIsian = Number((lastExam && lastExam.config && lastExam.config.isianSlots) ?? 5);
+
+    host.openModal(`
+      <form id="formOmrPlanExam" class="p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-3 border-b pb-3">
+          <div>
+            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-extrabold text-[10.5px]">
+              📅 PERENCANAAN UJIAN BARU • KOMPATIBEL LJK LAMA / UNIVERSAL
+            </span>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900 mt-1">Rencanakan Ujian Harian / Asesmen OMR Baru</h3>
+          </div>
+          <button type="button" id="btnClsPlanModal" class="font-bold text-slate-400 text-base">✕</button>
+        </div>
+
+        <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-950 leading-relaxed">
+          ♻️ <strong>Hemat Kertas:</strong> Ujian baru ini otomatis kompatibel dengan <strong>Lembar LJK lama / Universal</strong> yang sudah Anda cetak sebelumnya (tidak perlu men-generate LJK baru).
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block font-bold text-slate-700 mb-1">Judul Ujian / Ulangan Harian *</label>
+            <input type="text" name="title" required placeholder="Contoh: Ulangan Harian Bab 2 — Asmaul Husna & Akhlak Terpuji" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Mata Pelajaran</label>
+            <input type="text" name="subject" value="Akidah Akhlak" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold text-indigo-800 mb-1">Tanggal Pelaksanaan</label>
+            <input type="date" name="scheduledDate" value="${tomorrow}" class="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/40 font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Status Awal Ujian</label>
+            <select name="examStatus" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold">
+              <option value="direncanakan" selected>📅 Akan Dilaksanakan (Direncanakan)</option>
+              <option value="berlangsung">🟢 Sedang Berlangsung (Siap Scan Hari Ini)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">KKTP Ketuntasan</label>
+            <input type="number" name="kktp" min="0" max="100" value="75" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-extrabold" />
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div class="font-extrabold text-slate-800">Komposisi LJK &amp; Ambil Cepat Bank Soal LMS (Opsional)</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Slot LJK (PG+PGK)</label>
+              <input type="number" name="pgPgkSlots" min="5" max="36" value="${defSlots}" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" />
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Kotak Isian LJK</label>
+              <input type="number" name="isianSlots" min="0" max="10" value="${defIsian}" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" />
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-blue-800 mb-0.5">Auto-Ambil PG LMS</label>
+              <input type="number" name="autoPg" min="0" max="30" value="15" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" />
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-purple-800 mb-0.5">Auto-Ambil PGK LMS</label>
+              <input type="number" name="autoPgk" min="0" max="20" value="5" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Sumber Mapel Database LMS (ketika Auto-Ambil &gt; 0)</label>
+            <select name="lmsCourseId" class="w-full px-3 py-2 rounded-lg border bg-white font-bold">
+              <option value="all">Semua Mapel &amp; Modul LMS</option>
+              ${(host.courses || []).map((c) => `<option value="${esc(c.id)}">${esc(c.title)} (${esc(c.semesterId)})</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-slate-700 mb-1.5">Pilih Kelas Peserta Ujian:</div>
+          <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            ${allClasses
+              .map((k, idx) => `<label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border bg-white text-[11px] font-bold cursor-pointer"><input type="checkbox" name="planCls" value="${esc(k)}" ${idx < 4 ? 'checked' : ''} class="rounded text-emerald-700" /> ${esc(k)}</label>`)
+              .join('')}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap justify-end gap-2.5 pt-2 border-t">
+          <button type="button" id="btnCancelPlanModal" class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Batal</button>
+          <button type="submit" class="min-h-[40px] px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm">
+            ✓ Simpan Rencana Ujian &amp; Siapkan Kode Soal
+          </button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('btnClsPlanModal')?.addEventListener('click', host.closeModal);
+    document.getElementById('btnCancelPlanModal')?.addEventListener('click', host.closeModal);
+    document.getElementById('formOmrPlanExam')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const draft = makeEmptyDraft(host);
+      draft.title = norm(fd.get('title')) || 'Ulangan Harian Baru';
+      draft.subject = norm(fd.get('subject')) || 'Akidah Akhlak';
+      draft.tahunPelajaran = (activeSem && activeSem.tahunPelajaran) || '2026/2027';
+      draft.semester = (activeSem && activeSem.semester) || 'Ganjil';
+      draft.scheduledDate = norm(fd.get('scheduledDate'));
+      draft.examStatus = norm(fd.get('examStatus')) || 'direncanakan';
+      draft.classes = Array.from(e.target.querySelectorAll('input[name="planCls"]:checked')).map((c) => c.value);
+      const slots = Math.max(5, Math.min(36, Number(fd.get('pgPgkSlots') || 20)));
+      const isSlots = Math.max(0, Math.min(10, Number(fd.get('isianSlots') ?? 5)));
+      const autoPg = Math.max(0, Number(fd.get('autoPg') || 0));
+      const autoPgk = Math.max(0, Number(fd.get('autoPgk') || 0));
+
+      draft.config = {
+        ...draft.config,
+        scheduledDate: draft.scheduledDate,
+        examStatus: draft.examStatus,
+        universalQr: true,
+        pgPgkSlots: slots,
+        totalObjTarget: slots,
+        targetPgCount: autoPg || 15,
+        targetPgkCount: autoPgk || 5,
+        isianSlots: isSlots,
+        minPgk: Math.min(slots, autoPgk > 0 ? Math.min(5, autoPgk) : 0),
+        kktp: Number(fd.get('kktp') || 75),
+        classOmrConfig: clsCfg
+      };
+
+      host.closeModal();
+      host.setLoader(true, 'Menyimpan Rencana Ujian Baru...', 'Menyiapkan kode unik matriks PQRST yang kompatibel dengan LJK Universal/Lama.');
+      if (autoPg + autoPgk > 0) {
+        const qRes = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: fd.get('lmsCourseId') || 'all' });
+        if (qRes && qRes.ok) {
+          const pool = qRes.questions || [];
+          const pick = (type, n) => {
+            const cand = pool.filter((q) => q.qType === type);
+            for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+            return cand.slice(0, n).map((q) => ({ ...q, weight: type === 'pgk' ? 4 : 2 }));
+          };
+          draft.questions = pick('pg', autoPg).concat(pick('pgk', autoPgk));
+        }
+      }
+      const assigned = window.OmrEngine.assignUniqueCodes(draft.questions, false);
+      draft.questions = assigned.questions;
+      draft.codeMap = assigned.codeMap;
+      draft.layout = window.OmrEngine.computeLjkLayout(draft.config, clsCfg);
+
+      const saved = await window.LmsApi.callApi('t_omrSaveExam', { exam: draft });
+      host.setLoader(false);
+      if (!saved || !saved.ok) return host.showToast((saved && saved.error) || 'Gagal merencanakan ujian.', 'error');
+      omrState.activeExamId = saved.exam.id;
+      omrState.recapExamId = saved.exam.id;
+      omrState.draftExam = JSON.parse(JSON.stringify(saved.exam));
+      await ensureLoaded(host, true);
+      omrState.subTab = 'hub';
+      host.showToast(`Ujian "${saved.exam.title}" berhasil dijadwalkan & siap menggunakan LJK lama/universal!`, 'success');
+      host.render();
+    });
+  }
+
   /* ===================== BIND EVENTS ===================== */
   function bindEvents(host) {
     if (!omrState.loaded) {
@@ -2020,6 +2727,105 @@
       return;
     }
     const ex = getActiveExam(host);
+
+    const selectAndOpenExam = (examId, targetSubTab) => {
+      const found = omrState.exams.find((x) => x.id === examId);
+      if (!found) return;
+      if (omrState.subTab === 'scan' && targetSubTab !== 'scan') stopCamera();
+      omrState.activeExamId = found.id;
+      omrState.recapExamId = found.id;
+      omrState.draftExam = JSON.parse(JSON.stringify(found));
+      omrState.scanPanels = [];
+      omrState.subTab = targetSubTab || 'recap';
+      host.render();
+    };
+
+    // Tombol Perencanaan Ujian Baru & Download Cepat PDF LJK Universal
+    ['btnOmrPlanNewExam', 'btnHubPlanExam2', 'btnHubEmptyPlan'].forEach((bid) => {
+      const el = document.getElementById(bid);
+      if (el) el.addEventListener('click', () => openPlanExamModal(host));
+    });
+
+    const btnQuickUniPdf = document.getElementById('btnOmrQuickUniversalPdf');
+    if (btnQuickUniPdf) {
+      btnQuickUniPdf.addEventListener('click', () => {
+        try {
+          const out = window.OmrGenerator.downloadLjkPdf(ex, {
+            paperMode: 'a4_split2',
+            copies: omrState.printCopies || 2,
+            kelas: '',
+            classCfg: omrState.classCfg,
+            universalQr: true,
+            universalHeader: true
+          });
+          host.showToast(`PDF LJK Universal (${out.fileName}) berhasil diunduh — dapat dipakai lintas ujian!`, 'success');
+        } catch (err) {
+          host.showToast(err.message || 'Gagal membuat PDF LJK.', 'error');
+        }
+      });
+    }
+
+    // Filter & Klik Kartu di Hub Daftar Ujian
+    document.querySelectorAll('[data-omr-hub-filter]').forEach((b) => {
+      b.addEventListener('click', () => {
+        omrState.hubFilter = b.getAttribute('data-omr-hub-filter') || 'all';
+        host.render();
+      });
+    });
+
+    document.querySelectorAll('[data-omr-card-action]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const [act, exId] = (b.getAttribute('data-omr-card-action') || '').split(':');
+        selectAndOpenExam(exId, act || 'recap');
+      });
+    });
+
+    document.querySelectorAll('[data-omr-card-archive]').forEach((b) => {
+      b.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const exId = b.getAttribute('data-omr-card-archive');
+        const found = omrState.exams.find((x) => x.id === exId);
+        if (!found) return;
+        const eScans = omrState.scans.filter((s) => s.examId === exId);
+        const curLc = resolveExamLifecycle(found, eScans.length);
+        const nextStatus = curLc === 'archived' ? (eScans.length > 0 ? 'selesai' : 'berlangsung') : 'arsip';
+        found.examStatus = nextStatus;
+        found.config = { ...(found.config || {}), examStatus: nextStatus };
+        await window.LmsApi.callApi('t_omrSaveExam', { exam: found });
+        await ensureLoaded(host, true);
+        host.showToast(
+          nextStatus === 'arsip' ? `Ujian "${found.title}" dipindahkan ke Arsip.` : `Ujian "${found.title}" dipulihkan dari Arsip.`,
+          'info'
+        );
+        host.render();
+      });
+    });
+
+    document.querySelectorAll('[data-omr-card-delete]').forEach((b) => {
+      b.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const exId = b.getAttribute('data-omr-card-delete');
+        const found = omrState.exams.find((x) => x.id === exId);
+        if (!found) return;
+        if (!confirm(`Hapus ujian "${found.title}" beserta hasil pindaian terkait?`)) return;
+        await window.LmsApi.callApi('t_omrDeleteExam', { id: exId, deleteScans: true });
+        if (omrState.activeExamId === exId) {
+          omrState.activeExamId = '';
+          omrState.draftExam = null;
+        }
+        if (omrState.recapExamId === exId) omrState.recapExamId = 'all';
+        await ensureLoaded(host, true);
+        host.showToast(`Ujian "${found.title}" berhasil dihapus.`, 'info');
+        host.render();
+      });
+    });
+
+    document.querySelectorAll('[data-omr-open-exam]').forEach((card) => {
+      card.addEventListener('click', () => {
+        selectAndOpenExam(card.getAttribute('data-omr-open-exam'), 'recap');
+      });
+    });
 
     // Header exam selector & sub-tabs
     const selEx = document.getElementById('omrSelectExam');
@@ -2029,10 +2835,12 @@
         if (v === '__new__') {
           omrState.activeExamId = '';
           omrState.draftExam = makeEmptyDraft(host);
+          omrState.subTab = 'config';
         } else {
           const found = omrState.exams.find((x) => x.id === v);
           if (found) {
             omrState.activeExamId = found.id;
+            omrState.recapExamId = found.id;
             omrState.draftExam = JSON.parse(JSON.stringify(found));
           }
         }
@@ -2052,8 +2860,10 @@
     document.querySelectorAll('[data-omr-sub]').forEach((b) => {
       b.addEventListener('click', () => {
         readDraftFieldsFromDom(ex);
-        if (omrState.subTab === 'scan' && b.getAttribute('data-omr-sub') !== 'scan') stopCamera();
-        omrState.subTab = b.getAttribute('data-omr-sub');
+        const nextSub = b.getAttribute('data-omr-sub');
+        if (omrState.subTab === 'scan' && nextSub !== 'scan') stopCamera();
+        if (nextSub === 'recap' && ex && ex.id) omrState.recapExamId = ex.id;
+        omrState.subTab = nextSub;
         host.render();
       });
     });
@@ -2255,7 +3065,14 @@
       });
     }
 
-    // ---- SUB-TAB 2: PRINT LJK & SOAL ACAK ----
+    // ---- SUB-TAB 2: PRINT LJK, GENERATOR PDF (jsPDF) & SOAL ACAK ----
+    const chkUniQr = document.getElementById('omrPrintUniversalQr');
+    if (chkUniQr) {
+      chkUniQr.addEventListener('change', (e) => {
+        omrState.printUniversalQr = Boolean(e.target.checked);
+        host.render();
+      });
+    }
     const selPK = document.getElementById('omrPrintKelas');
     if (selPK) selPK.addEventListener('change', (e) => { omrState.printKelas = e.target.value; host.render(); });
     const inpPC = document.getElementById('omrPrintCopies');
@@ -2267,17 +3084,54 @@
     const chkGd = document.getElementById('omrPrintGuide');
     if (chkGd) chkGd.addEventListener('change', (e) => { omrState.printIncludeGuide = e.target.checked; });
 
+    const btnPdfSplit = document.getElementById('btnOmrJsPdfSplit2');
+    if (btnPdfSplit) {
+      btnPdfSplit.addEventListener('click', () => {
+        try {
+          const out = window.OmrGenerator.downloadLjkPdf(ex, {
+            paperMode: 'a4_split2',
+            kelas: omrState.printKelas,
+            copies: omrState.printCopies,
+            classCfg: omrState.classCfg,
+            universalQr: omrState.printUniversalQr,
+            universalHeader: omrState.printUniversalQr
+          });
+          host.showToast(`File PDF (${out.fileName}) berhasil dibuat via jsPDF (2 LJK Landscape offset 148.5mm)!`, 'success');
+        } catch (err) {
+          host.showToast(err.message, 'error');
+        }
+      });
+    }
+    const btnPdfFull = document.getElementById('btnOmrJsPdfFull');
+    if (btnPdfFull) {
+      btnPdfFull.addEventListener('click', () => {
+        try {
+          const out = window.OmrGenerator.downloadLjkPdf(ex, {
+            paperMode: 'a4_full',
+            kelas: omrState.printKelas,
+            copies: omrState.printCopies,
+            classCfg: omrState.classCfg,
+            universalQr: omrState.printUniversalQr,
+            universalHeader: omrState.printUniversalQr
+          });
+          host.showToast(`File PDF (${out.fileName}) berhasil dibuat via jsPDF!`, 'success');
+        } catch (err) {
+          host.showToast(err.message, 'error');
+        }
+      });
+    }
+
     const btnPrSplit = document.getElementById('btnOmrPrintSplit2');
     if (btnPrSplit) {
       btnPrSplit.addEventListener('click', () => {
-        try { window.OmrEngine.openPrintLjkWindow(ex, { paperMode: 'a4_split2', kelas: omrState.printKelas, copies: omrState.printCopies, classCfg: omrState.classCfg }); }
+        try { window.OmrEngine.openPrintLjkWindow(ex, { paperMode: 'a4_split2', kelas: omrState.printKelas, copies: omrState.printCopies, classCfg: omrState.classCfg, universalQr: omrState.printUniversalQr, universalHeader: omrState.printUniversalQr }); }
         catch (err) { host.showToast(err.message, 'error'); }
       });
     }
     const btnPrFull = document.getElementById('btnOmrPrintFull');
     if (btnPrFull) {
       btnPrFull.addEventListener('click', () => {
-        try { window.OmrEngine.openPrintLjkWindow(ex, { paperMode: 'a4_full', kelas: omrState.printKelas, copies: omrState.printCopies, classCfg: omrState.classCfg }); }
+        try { window.OmrEngine.openPrintLjkWindow(ex, { paperMode: 'a4_full', kelas: omrState.printKelas, copies: omrState.printCopies, classCfg: omrState.classCfg, universalQr: omrState.printUniversalQr, universalHeader: omrState.printUniversalQr }); }
         catch (err) { host.showToast(err.message, 'error'); }
       });
     }
@@ -2427,7 +3281,8 @@
       ex.layout = window.OmrEngine.computeLjkLayout(ex.config, omrState.classCfg);
       const results = window.OmrScanner.scanCanvas(canvas, ex, {
         sheetMode: forceSheetMode || omrState.scanSheetMode,
-        classCfg: omrState.classCfg
+        classCfg: omrState.classCfg,
+        allExams: omrState.exams
       });
       const isianQs = (ex.questions || []).filter((q) => q.qType === 'isian');
       const totalSlots = Number((ex.config && ex.config.pgPgkSlots) || 20);
@@ -2494,6 +3349,42 @@
       }
     };
 
+    const ensureLiveRealtimeLoop = () => {
+      if (!omrState.cameraActive || !omrState.cameraStream) return;
+      if (omrState.liveScannerCtrl) omrState.liveScannerCtrl.stop();
+      omrState.liveScannerCtrl = window.OmrScanner.createRealtimeVideoScanner({
+        intervalMs: 170,
+        requiredStableFrames: 3,
+        cooldownMs: 3800,
+        getVideoEl: () => document.getElementById('omrVideoEl'),
+        getProcCanvas: () => document.getElementById('omrHiddenProcCanvas'),
+        getOverlayCanvas: () => document.getElementById('omrLiveOverlayCanvas'),
+        autoCaptureEnabled: () => Boolean(omrState.liveAutoCapture),
+        onStatus: (st) => {
+          const hud = document.getElementById('omrLiveHudStatus');
+          if (!hud) return;
+          if (st.inCooldown) {
+            hud.textContent = '✅ LJK Berhasil Dipindai — Ganti ke lembar LJK berikutnya...';
+          } else if (st.autoDetected) {
+            hud.textContent = `🎯 4 Fiducial Terkunci (${st.engine}) — Menstabilkan ${st.stableCount}/${st.requiredStable}...`;
+          } else {
+            hud.textContent = `Mencari 4 Kotak Sudut LJK (${st.foundCount}/4 terdeteksi • ${st.engine})...`;
+          }
+        },
+        onStableCapture: (snapCanvas) => {
+          runScanOnCanvas(snapCanvas);
+        }
+      });
+      omrState.liveScannerCtrl.start();
+    };
+
+    const chkLiveAuto = document.getElementById('omrLiveAutoCapToggle');
+    if (chkLiveAuto) {
+      chkLiveAuto.addEventListener('change', (e) => {
+        omrState.liveAutoCapture = Boolean(e.target.checked);
+      });
+    }
+
     const btnCam = document.getElementById('btnOmrToggleCam');
     if (btnCam) {
       btnCam.addEventListener('click', async () => {
@@ -2503,12 +3394,15 @@
           return;
         }
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+          });
           omrState.cameraStream = stream;
           omrState.cameraActive = true;
           host.render();
           const vid = document.getElementById('omrVideoEl');
           if (vid) vid.srcObject = stream;
+          ensureLiveRealtimeLoop();
         } catch (err) {
           host.showToast('Kamera tidak dapat diakses (' + (err.message || 'izin ditolak') + '). Gunakan tombol Upload Foto atau Uji Simulasi.', 'warning');
         }
@@ -2517,6 +3411,7 @@
     if (omrState.cameraActive && omrState.cameraStream) {
       const vid = document.getElementById('omrVideoEl');
       if (vid && vid.srcObject !== omrState.cameraStream) vid.srcObject = omrState.cameraStream;
+      if (!omrState.liveScannerCtrl) ensureLiveRealtimeLoop();
     }
 
     const btnCap = document.getElementById('btnOmrCaptureNow');
@@ -2720,7 +3615,29 @@
       });
     });
 
-    // ---- SUB-TAB 4: RECAP & OVERRIDE ----
+    // ---- SUB-TAB 4: LAPORAN LENGKAP UJIAN, RECAP & OVERRIDE ----
+    const selQuickLc = document.getElementById('omrQuickLifecycleSelect');
+    if (selQuickLc) {
+      selQuickLc.addEventListener('change', async (e) => {
+        const targetExam = omrState.recapExamId !== 'all'
+          ? omrState.exams.find((x) => x.id === omrState.recapExamId)
+          : ex;
+        if (!targetExam || !targetExam.id) return;
+        targetExam.examStatus = e.target.value;
+        targetExam.config = { ...(targetExam.config || {}), examStatus: e.target.value };
+        await window.LmsApi.callApi('t_omrSaveExam', { exam: targetExam });
+        await ensureLoaded(host, true);
+        host.showToast('Status pelaksanaan ujian diperbarui!', 'success');
+        host.render();
+      });
+    }
+    document.querySelectorAll('[data-omr-quick-cls]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.getAttribute('data-omr-quick-cls');
+        omrState.recapKelas = norm(omrState.recapKelas).toUpperCase() === norm(k).toUpperCase() ? 'all' : k;
+        host.render();
+      });
+    });
     const rfEx = document.getElementById('omrRecapExamFilter');
     if (rfEx) rfEx.addEventListener('change', (e) => { omrState.recapExamId = e.target.value; host.render(); });
     const rfKl = document.getElementById('omrRecapKelasFilter');

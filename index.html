@@ -3,60 +3,78 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LMS Akidah Akhlak & Fikih — MAN 1 Musi Banyuasin (Satu Data Ganjil & Genap)</title>
+  <title>LMS Akidah Akhlak &amp; Fikih — MAN 1 Musi Banyuasin (Satu Data Ganjil &amp; Genap)</title>
+  <link rel="icon" type="image/png" href="assets/logo-man1muba.png" />
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=20261219" />
 </head>
 <body class="min-h-screen flex flex-col">
-  
-  <!-- TOP NAVBAR -->
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-700 to-teal-900 flex flex-col items-center justify-center text-white font-extrabold text-xs shadow-sm leading-none">
-          <span>MAN 1</span>
-          <span class="text-[9px] font-semibold text-emerald-200 mt-0.5">MUBA</span>
-        </div>
-        <div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <h1 id="navPortalTitle" class="font-extrabold text-slate-900 text-base sm:text-lg leading-tight">
-              LMS Akidah Akhlak & Fikih
+
+  <!-- TOP FIXED NAVBAR (TIDAK TENGGELAM SAAT SCROLL) -->
+  <header class="lms-navbar fixed top-0 inset-x-0 z-40 border-b border-slate-200/80 shadow-[0_1px_8px_rgba(15,23,42,0.04)]">
+    <div class="h-full px-3 sm:px-5 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <!-- TOMBOL EXTENDABLE SIDEBAR TITIK 3 (SISWA & GURU, DESKTOP & MOBILE) -->
+        <button
+          id="btnGlobalSidebarToggle"
+          type="button"
+          class="hidden w-10 h-10 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 hover:text-emerald-800 items-center justify-center shrink-0 transition"
+          title="Buka / Ciutkan Menu Sidebar"
+          aria-label="Toggle Menu Sidebar"
+        >
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="5" r="2" />
+            <circle cx="12" cy="12" r="2" />
+            <circle cx="12" cy="19" r="2" />
+          </svg>
+        </button>
+
+        <img
+          src="assets/logo-man1muba.png"
+          alt="Logo MAN 1 Musi Banyuasin"
+          class="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0 drop-shadow-xs"
+        />
+
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 id="navPortalTitle" class="font-extrabold text-slate-900 text-sm sm:text-base leading-tight truncate">
+              LMS Akidah Akhlak &amp; Fikih
             </h1>
-            <span id="navSemesterBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <span id="navSemesterBadge" class="hidden md:inline-flex text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 shrink-0">
               TP 2026/2027
             </span>
-            <span id="connectionBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+            <span id="connectionBadge" class="hidden lg:inline-flex text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
               Pratinjau Lokal
             </span>
           </div>
-          <p id="navSchoolSubtitle" class="text-xs text-slate-500">
-            MAN 1 Musi Banyuasin (NPSN 10648929) • Sekayu, Sumatera Selatan
+          <p id="navSchoolSubtitle" class="text-[11px] sm:text-xs text-slate-500 truncate">
+            MAN 1 Musi Banyuasin (NPSN 10648929) • Sekayu
           </p>
         </div>
       </div>
 
       <!-- Right Controls -->
-      <div class="flex items-center gap-2 sm:gap-2.5">
+      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
         <button
           id="btnQuickConnect"
           type="button"
-          class="hidden text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition items-center gap-1.5"
-          title="Pengaturan Koneksi Database Google Sheets & AI (Khusus Admin Utama)"
+          class="hidden h-9 px-3.5 rounded-xl text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 transition items-center gap-1.5"
+          title="Pengaturan Koneksi Database Google Sheets &amp; AI (Khusus Admin Utama)"
         >
           <span class="w-2 h-2 rounded-full bg-amber-500" id="connDot"></span>
-          <span class="hidden sm:inline">Koneksi Cloud & AI</span>
+          <span class="hidden sm:inline">Koneksi Cloud &amp; AI</span>
           <span class="sm:hidden">Cloud</span>
         </button>
 
-        <div id="navUserBox" class="hidden items-center gap-2.5 pl-2 border-l border-slate-200">
-          <div class="text-right hidden md:block">
-            <p id="navUserName" class="text-xs font-bold text-slate-800 leading-tight"></p>
-            <p id="navUserRole" class="text-[11px] text-slate-500"></p>
+        <div id="navUserBox" class="hidden items-center gap-2.5 pl-2.5 border-l border-slate-200">
+          <div class="text-right hidden md:block max-w-[200px]">
+            <p id="navUserName" class="text-xs font-bold text-slate-800 leading-tight truncate"></p>
+            <p id="navUserRole" class="text-[11px] text-slate-500 truncate"></p>
           </div>
           <button
             id="btnLogout"
             type="button"
-            class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+            class="h-9 px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 font-bold text-xs inline-flex items-center gap-1.5 transition"
           >
             Keluar
           </button>
@@ -65,30 +83,34 @@
     </div>
   </header>
 
-  <!-- MAIN WORKSPACE -->
-  <main id="appRoot" class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
-    <!-- Dirender oleh js/app.js -->
-  </main>
+  <!-- SHELL UTAMA DENGAN OFFSET SIDEBAR -->
+  <div id="appShell" class="pt-16 min-h-screen flex flex-col transition-[padding] duration-200">
+    <!-- MAIN WORKSPACE -->
+    <main id="appRoot" class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7">
+      <!-- Dirender oleh js/app.js -->
+    </main>
 
-  <!-- FOOTER -->
-  <footer class="bg-white border-t border-slate-200 py-4 mt-auto">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2">
-      <div>
-        <strong>MAN 1 Musi Banyuasin</strong> (NPSN 10648929 • Akreditasi A) — Jl. Kol. Wahid Udin No. 570, Sekayu
+    <!-- FOOTER -->
+    <footer id="appFooter" class="bg-white/90 border-t border-slate-200/80 py-4 mt-auto">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2">
+        <div class="flex items-center gap-2">
+          <img src="assets/logo-man1muba.png" alt="MAN 1 Musi Banyuasin" class="w-6 h-6 object-contain shrink-0" />
+          <span><strong>MAN 1 Musi Banyuasin</strong> (NPSN 10648929 • Akreditasi A) — Jl. Kol. Wahid Udin No. 570, Sekayu</span>
+        </div>
+        <div id="footerCurriculumInfo">
+          Kurikulum Merdeka Madrasah (KMA 1503/2025 &amp; Buku Erlangga) • Satu Data Terintegrasi
+        </div>
       </div>
-      <div id="footerCurriculumInfo">
-        Kurikulum Merdeka Madrasah (KMA 1503/2025 & Buku Erlangga) • Satu Data Terintegrasi
-      </div>
-    </div>
-  </footer>
+    </footer>
+  </div>
 
   <!-- MODAL OVERLAY -->
-  <div id="modalOverlay" class="fixed inset-0 bg-slate-900/55 backdrop-blur-sm z-40 hidden items-center justify-center p-3 sm:p-4 overflow-y-auto">
+  <div id="modalOverlay" class="fixed inset-0 bg-slate-900/55 backdrop-blur-sm z-50 hidden items-center justify-center p-3 sm:p-4 overflow-y-auto">
     <div id="modalContent" class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] overflow-y-auto"></div>
   </div>
 
   <!-- AI / PROCESSING LOADER -->
-  <div id="aiLoadingOverlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+  <div id="aiLoadingOverlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[60] hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 max-w-md w-full text-center border border-emerald-100">
       <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-800 flex items-center justify-center text-white shadow-lg ai-pulse">
         <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -101,20 +123,23 @@
   </div>
 
   <!-- TOAST -->
-  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+  <div id="toastContainer" class="fixed bottom-4 inset-x-4 sm:left-auto sm:right-5 z-[70] flex flex-col gap-2 sm:max-w-sm pointer-events-none"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+  <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-  <script src="js/config.js"></script>
-  <script src="js/seedData.js"></script>
-  <script src="js/demoStore.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/omrEngine.js"></script>
-  <script src="js/omrScanner.js"></script>
-  <script src="js/omrUi.js"></script>
-  <script src="js/analisisReport.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/config.js?v=20261219c"></script>
+  <script src="js/seedData.js?v=20261219c"></script>
+  <script src="js/demoStore.js?v=20261219c"></script>
+  <script src="js/api.js?v=20261219c"></script>
+  <script src="js/omrEngine.js?v=20261219c"></script>
+  <script src="js/omrGenerator.js?v=20261219c"></script>
+  <script src="js/omrScanner.js?v=20261219c"></script>
+  <script src="js/omrUi.js?v=20261219c"></script>
+  <script src="js/analisisReport.js?v=20261219c"></script>
+  <script src="js/app.js?v=20261219c"></script>
 </body>
 </html>

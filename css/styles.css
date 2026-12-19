@@ -6,14 +6,120 @@
 :root {
   --brand-emerald: #047857;
   --brand-emerald-dark: #064e3b;
-  --surface-bg: #f1f5f9;
+  --surface-bg: #f5f7fb;
 }
 
 body {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background-color: var(--surface-bg);
+  font-size: 14px;
+  line-height: 1.55;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.06), transparent 42%),
+    radial-gradient(circle at 88% 0%, rgba(217, 119, 6, 0.04), transparent 38%),
+    var(--surface-bg);
   color: #0f172a;
   -webkit-font-smoothing: antialiased;
+}
+
+/* ==========================================================================
+   FIXED NAVBAR & EXTENDABLE LEFT SIDEBAR (DESKTOP & MOBILE)
+   ========================================================================== */
+.lms-navbar {
+  height: 64px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.lms-sidebar {
+  position: fixed;
+  top: 64px;
+  bottom: 0;
+  left: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+  transition: width 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 35;
+}
+
+@media (min-width: 768px) {
+  .lms-sidebar.is-expanded {
+    width: 264px;
+    transform: translateX(0);
+  }
+  .lms-sidebar.is-collapsed {
+    width: 76px;
+    transform: translateX(0);
+  }
+  .lms-shell-expanded {
+    padding-left: 264px;
+  }
+  .lms-shell-collapsed {
+    padding-left: 76px;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .lms-sidebar {
+    width: 280px;
+    max-width: 84vw;
+    z-index: 45;
+    transform: translateX(-105%);
+    box-shadow: 0 20px 45px -12px rgba(15, 23, 42, 0.28);
+  }
+  .lms-sidebar.mobile-open {
+    transform: translateX(0);
+  }
+  .lms-shell-expanded,
+  .lms-shell-collapsed {
+    padding-left: 0;
+  }
+}
+
+.lms-drawer-backdrop {
+  position: fixed;
+  inset: 64px 0 0 0;
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  transition: opacity 0.2s ease;
+}
+
+.lms-nav-item {
+  min-height: 44px;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.85rem;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.lms-sidebar.is-collapsed .lms-nav-item {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin-left: auto;
+  margin-right: auto;
+  justify-content: center;
+}
+
+.lms-card {
+  background: #ffffff;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px -14px rgba(15, 23, 42, 0.08);
+}
+
+main button:focus-visible,
+header button:focus-visible,
+aside button:focus-visible,
+main a:focus-visible,
+header a:focus-visible,
+aside a:focus-visible {
+  outline: 2px solid rgba(5, 150, 105, 0.35);
+  outline-offset: 2px;
 }
 
 .arab,

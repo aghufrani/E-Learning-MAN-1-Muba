@@ -39,6 +39,21 @@
     db.settings = { ...clone((seed && seed.settings) || {}), ...(db.settings || {}) };
     if (db.demoGeminiApiKey === undefined) db.demoGeminiApiKey = '';
     if (!Array.isArray(db.semesters) || !db.semesters.length) db.semesters = clone((seed && seed.semesters) || []);
+    // Bersihkan semester kosong atau ganda
+    (function cleanSems() {
+      const seenId = new Set();
+      const seenKey = new Set();
+      const out = [];
+      db.semesters.forEach((s) => {
+        if (!s || !norm(s.id) || !norm(s.label)) return;
+        const key = `${norm(s.tahunPelajaran).toLowerCase()}|${norm(s.semester).toLowerCase()}`;
+        if (seenId.has(s.id) || (key !== '|' && seenKey.has(key))) return;
+        seenId.add(s.id);
+        if (key !== '|') seenKey.add(key);
+        out.push(s);
+      });
+      db.semesters = out;
+    })();
     if (!Array.isArray(db.courses) || !db.courses.length) db.courses = clone((seed && seed.courses) || []);
     if (!Array.isArray(db.guru) || !db.guru.length) db.guru = clone((seed && seed.guru) || []);
     if (!Array.isArray(db.siswa)) db.siswa = [];
@@ -369,11 +384,13 @@
     ig.penalty = Math.min(65, sumPen);
     ig.flagged = ig.flags.length > 0;
     ig.severity = ig.flagged ? maxSev : 'bersih';
+    ig.pendingReview = Boolean(ig.flagged && (ig.severity === 'sedang' || ig.severity === 'berat') && !ig.teacherApproved);
     p.integrityFlag = ig.flagged;
     if (p.totalScore !== null && p.totalScore !== undefined && p.totalScore !== '') {
       ig.reportedScore = Number(p.totalScore);
       ig.authenticScore = ig.flagged ? Math.max(10, ig.reportedScore - ig.penalty) : ig.reportedScore;
     }
+    return ig;
   }
 
   function inspectClientTelemetry(db, sw, mod, p, stage, telemetry, text) {
@@ -406,8 +423,11 @@
     if (Number(t.untrustedEvents || 0) >= 1 || t.webdriver) {
       pushIntegrityFlag(p, 'AI_AUTOMATION', stage, 'berat', 30, `Terdeteksi interaksi otomatis non-manusia (${t.untrustedEvents || 0} klik/ketikan sintetis${t.webdriver ? ', mode webdriver' : ''}) pada ${stage}.`);
     }
-    if (Number(t.bulkInserts || 0) >= 1) {
-      pushIntegrityFlag(p, 'BULK_INJECT', stage, 'berat', 25, `Terdeteksi penyisipan teks massal instan (${t.bulkInserts}x) tanpa mengetik wajar pada ${stage}.`);
+    if (Number(t.bulkInserts || 0) >= 1 || Number(t.burstPasteCount || 0) >= 1) {
+      pushIntegrityFlag(p, 'BULK_INJECT', stage, 'berat', 25, `Terdeteksi penyisipan teks massal / paste terselubung (${Number(t.bulkInserts || 0) + Number(t.burstPasteCount || 0)}x lonjakan >30 karakter instan) pada ${stage}.`);
+    }
+    if (text && String(text).length >= 160 && Number(t.backspaceCount || 0) === 0 && Number(t.keystrokes || 0) < Math.round(String(text).length * 0.35)) {
+      pushIntegrityFlag(p, 'STEALTH_CADENCE', stage, 'sedang', 20, `Pola ketikan (typing cadence) tidak wajar pada ${stage}: ${String(text).length} karakter dengan ${Number(t.keystrokes || 0)} keydown & 0 Backspace.`);
     }
     if (text && wordCount(text) >= 20 && Number(t.keystrokes || 0) > 0 && Number(t.keystrokes) < wordCount(text) * 1.4) {
       pushIntegrityFlag(p, 'LOW_KEYSTROKE', stage, 'sedang', 20, `Jumlah ketikan keyboard (${t.keystrokes}) tidak wajar untuk tulisan ${wordCount(text)} kata pada ${stage}.`);
@@ -708,6 +728,8 @@
       teacherContact: s.teacherContact || PRIMARY_ADMIN_EMAIL,
       needRegCode: Boolean(norm(s.registrationCode)),
       blockPaste: String(s.blockPaste) !== 'false',
+      quickVerifySec: clamp(Number(s.quickVerifySec || 45), 15, 180),
+      materialMinSec: clamp(Number(s.materialMinSec ?? 60), 0, 300),
       activeSemester: act ? act.label : '',
       version: '3.0.0-local'
     };
@@ -822,8 +844,11 @@
     if (idx <= 0) return '';
     const prev = same[idx - 1];
     const pp = plist.find((p) => p.moduleId === prev.id);
+    if (pp && pp.integrity && pp.integrity.pendingReview && !pp.integrity.teacherApproved) {
+      return `Modul ${prev.order} sedang berstatus Pending Review (Menunggu Verifikasi Guru) akibat catatan integritas.`;
+    }
     if (pp && pp.passed) return '';
-    return `Selesaikan dan lulus Modul ${prev.order} terlebih dahulu.`;
+    return `Selesaikan dan lulus Modul ${prev.order} (Nilai Asli >= KKM ${prev.kkm || 75}) terlebih dahulu.`;
   }
 
   function stageDone(p, st) {
@@ -944,10 +969,11 @@
     }
     const tot = Math.round(sum / tw);
     p.totalScore = tot;
-    p.predicate = predicateOf(tot);
-    p.passed = tot >= Number(mod.kkm || 75);
     if (gradedBy) p.gradedBy = gradedBy;
-    recomputeIntegritySummary(p);
+    const ig = recomputeIntegritySummary(p);
+    const effScore = (ig && ig.flagged && ig.authenticScore != null) ? Number(ig.authenticScore) : tot;
+    p.predicate = predicateOf(effScore);
+    p.passed = !ig.pendingReview && effScore >= Number(mod.kkm || 75);
   }
 
   async function evaluateModuleLocal(db, sw, mod, p) {
@@ -1051,12 +1077,12 @@
       const low = txt.toLowerCase();
       const hits = tokens.filter((t) => low.includes(t)).length;
       const personal = /(saya|aku|kami|belajar|memahami|pelajari|di kelas|di rumah|madrasah|sekayu|muba|orang tua|guru|teman|pengalaman|niat|amal)/i.test(txt);
-      const earnest = wc >= 45 ? 4 : wc >= 30 ? 3 : wc >= minW || hasFile ? 3 : 2;
+      const earnest = wc >= 55 && hits >= 3 ? 4 : wc >= 35 && hits >= 2 ? 3 : wc >= minW || hasFile ? 2 : 1;
       const lv = {
-        c1: clamp((hits >= 4 ? earnest : Math.min(earnest, 3)) + (hits >= 7 ? 1 : 0), 1, 4),
-        c2: clamp(personal ? earnest : Math.max(2, earnest - 1), 1, 4),
-        c3: clamp(wc >= 35 && hits >= 2 ? earnest : Math.max(2, earnest - 1), 1, 4),
-        c4: clamp(hasFile || wc >= 25 ? earnest : 2, 1, 4)
+        c1: clamp((hits >= 4 ? earnest : Math.min(earnest, 2)) + (hits >= 7 && wc >= 45 ? 1 : 0), 1, 4),
+        c2: clamp(personal && wc >= 30 ? earnest : Math.max(1, earnest - 1), 1, 4),
+        c3: clamp(wc >= 40 && hits >= 2 ? earnest : Math.max(1, earnest - 1), 1, 4),
+        c4: clamp(hasFile || (wc >= 30 && personal) ? earnest : Math.min(2, earnest), 1, 4)
       };
       p[k + 'Levels'] = lv;
       p[k + 'Score'] = levelsToScore(rb, lv);
@@ -1080,13 +1106,62 @@
     return { warning: null };
   }
 
+  // SHA-256 murni JS (sinkron) untuk obfuskasi & verifikasi hash kunci jawaban di sisi klien
+  function sha256Hex(ascii) {
+    const rightRotate = (v, a) => (v >>> a) | (v << (32 - a));
+    const maxWord = Math.pow(2, 32);
+    const words = [];
+    const s = unescape(encodeURIComponent(String(ascii || '')));
+    const bitLen = s.length * 8;
+    const hash = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    const k = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    const msg = s + '\x80';
+    for (let i = 0; i < msg.length; i++) words[i >> 2] |= msg.charCodeAt(i) << ((3 - (i % 4)) * 8);
+    while ((words.length % 16) !== 14) words.push(0);
+    words.push((bitLen / maxWord) | 0);
+    words.push(bitLen | 0);
+    for (let j = 0; j < words.length;) {
+      const w = words.slice(j, (j += 16));
+      let [a, b, c, d, e, f, g, h] = hash;
+      for (let i = 0; i < 64; i++) {
+        if (i >= 16) {
+          const w15 = w[i - 15], w2 = w[i - 2];
+          w[i] = (w[i - 16] + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) | 0;
+        }
+        const t1 = (h + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i]) | 0;
+        const t2 = ((rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      hash[0] = (hash[0] + a) | 0; hash[1] = (hash[1] + b) | 0; hash[2] = (hash[2] + c) | 0; hash[3] = (hash[3] + d) | 0;
+      hash[4] = (hash[4] + e) | 0; hash[5] = (hash[5] + f) | 0; hash[6] = (hash[6] + g) | 0; hash[7] = (hash[7] + h) | 0;
+    }
+    return hash.map((v) => ('00000000' + (v >>> 0).toString(16)).slice(-8)).join('');
+  }
+
+  function hashOptionChoice(qid, optId) {
+    return sha256Hex(`MAN1MUBA_SALT_2026|${qid}|${String(optId || '').toUpperCase()}`);
+  }
+
   function scoreQuestion(q, chosen) {
     const key = Array.isArray(q.answer) ? q.answer : [];
+    const keyHashes = Array.isArray(q.answerHashes) && q.answerHashes.length
+      ? q.answerHashes
+      : key.map((opt) => hashOptionChoice(q.id, opt));
     const uniq = Array.from(new Set(Array.isArray(chosen) ? chosen : []));
-    if (q.qType === 'pg') return uniq.length === 1 && uniq[0] === key[0] ? 1 : 0;
-    const good = uniq.filter((c) => key.includes(c)).length;
-    const bad = uniq.length - good;
-    return clamp((good - bad) / (key.length || 1), 0, 1);
+    const chosenHashes = uniq.map((opt) => hashOptionChoice(q.id, opt));
+    if (q.qType === 'pg') return chosenHashes.length === 1 && chosenHashes[0] === keyHashes[0] ? 1 : 0;
+    const good = chosenHashes.filter((h) => keyHashes.includes(h)).length;
+    const bad = chosenHashes.length - good;
+    return clamp((good - bad) / (keyHashes.length || 1), 0, 1);
   }
 
   function addHistory(db, siswaId, aksi, dari, ke, oleh, catatan) {
@@ -2695,7 +2770,20 @@
           case 'myOmrResults': {
             const actor = requireAuth(db, b.token, 'siswa');
             const sw = actor.rec;
-            const cfg = db.raporConfig || { wModul: 40, wUlangan: 35, wUas: 25, remedialMaxCap: 78, pengayaanMaxCap: 95, pengayaanMaxBonus: 5, kktp: 75 };
+            const cfg = {
+              formulaMode: 'adaptive_best',
+              harianMode: 'max',
+              wHigher: 60,
+              wLower: 40,
+              wModul: 40,
+              wUlangan: 35,
+              wUas: 25,
+              remedialMaxCap: 78,
+              pengayaanMaxCap: 95,
+              pengayaanMaxBonus: 5,
+              kktp: 75,
+              ...(db.raporConfig || {})
+            };
             const exams = db.omrExams || [];
             const examMap = {};
             exams.forEach((e) => { examMap[e.id] = e; });
@@ -2736,7 +2824,9 @@
                 remedial: latestRem
               };
             });
-            return { ok: true, results, remedialSubmissions: rems, raporConfig: cfg };
+            const uasMap = db.uasScores || {};
+            const myUasScore = uasMap[sw.id] !== undefined && uasMap[sw.id] !== '' ? clamp(Number(uasMap[sw.id]), 0, 98) : null;
+            return { ok: true, results, remedialSubmissions: rems, raporConfig: cfg, myUasScore };
           }
 
           case 'submitRemedialTask': {
@@ -2752,7 +2842,8 @@
             const cappedScore = mode === 'remedial'
               ? Math.min(rawAiScore, cfg.remedialMaxCap)
               : Math.min(Math.max(origScore, Math.min(origScore + cfg.pengayaanMaxBonus, rawAiScore)), cfg.pengayaanMaxCap);
-            const finalExamScore = Math.max(origScore, cappedScore);
+            const finalExamScore = Math.min(98, Math.max(origScore, cappedScore));
+            const targetScore = b.targetScore !== undefined && b.targetScore !== '' ? clamp(Number(b.targetScore), 0, 98) : '';
             const now = nowIso();
             const rec = {
               id: uid('REM-'),
@@ -2766,6 +2857,7 @@
               optionLabel: norm(b.optionLabel) || norm(b.optionType),
               submissionText: subText,
               fileName: norm(b.fileName),
+              targetScore,
               rawAiScore,
               cappedScore,
               finalExamScore,
@@ -2782,24 +2874,146 @@
 
           case 't_remedialList': {
             requireAuth(db, b.token, 'guru');
-            const cfg = db.raporConfig || { wModul: 40, wUlangan: 35, wUas: 25, remedialMaxCap: 78, pengayaanMaxCap: 95, pengayaanMaxBonus: 5, kktp: 75 };
-            return { ok: true, submissions: db.remedialSubmissions || [], raporConfig: cfg };
+            const cfg = {
+              formulaMode: 'adaptive_best',
+              harianMode: 'max',
+              wHigher: 60,
+              wLower: 40,
+              wModul: 40,
+              wUlangan: 35,
+              wUas: 25,
+              remedialMaxCap: 78,
+              pengayaanMaxCap: 95,
+              pengayaanMaxBonus: 5,
+              kktp: 75,
+              ...(db.raporConfig || {})
+            };
+            return { ok: true, submissions: db.remedialSubmissions || [], raporConfig: cfg, uasScores: db.uasScores || {} };
+          }
+
+          case 't_saveUasScores': {
+            requireAuth(db, b.token, 'guru');
+            if (!db.uasScores || typeof db.uasScores !== 'object') db.uasScores = {};
+            const incoming = b.scores || {};
+            Object.keys(incoming).forEach((sid) => {
+              const v = incoming[sid];
+              if (v === '' || v === null || v === undefined) delete db.uasScores[sid];
+              else db.uasScores[sid] = clamp(Number(v), 0, 98);
+            });
+            saveDb(db);
+            return { ok: true, uasScores: db.uasScores };
           }
 
           case 't_saveRaporConfig': {
             requireAuth(db, b.token, 'guru');
             const c = b.raporConfig || {};
+            const fMode = c.formulaMode === 'weighted_classic' ? 'weighted_classic' : 'adaptive_best';
+            const hMode = ['max', 'avg', 'modul_only', 'ulangan_only'].includes(c.harianMode) ? c.harianMode : 'max';
             db.raporConfig = {
+              formulaMode: fMode,
+              harianMode: hMode,
+              wHigher: clamp(Number(c.wHigher ?? 60), 0, 100),
+              wLower: clamp(Number(c.wLower ?? 40), 0, 100),
               wModul: clamp(Number(c.wModul ?? 40), 0, 100),
               wUlangan: clamp(Number(c.wUlangan ?? 35), 0, 100),
               wUas: clamp(Number(c.wUas ?? 25), 0, 100),
-              remedialMaxCap: clamp(Number(c.remedialMaxCap ?? 78), 50, 100),
-              pengayaanMaxCap: clamp(Number(c.pengayaanMaxCap ?? 95), 75, 100),
+              remedialMaxCap: clamp(Number(c.remedialMaxCap ?? 78), 50, 98),
+              pengayaanMaxCap: clamp(Number(c.pengayaanMaxCap ?? 95), 75, 98),
               pengayaanMaxBonus: clamp(Number(c.pengayaanMaxBonus ?? 5), 0, 25),
               kktp: clamp(Number(c.kktp ?? 75), 50, 100)
             };
             saveDb(db);
             return { ok: true, raporConfig: db.raporConfig };
+          }
+
+          case 't_overrideRemedial': {
+            requireAuth(db, b.token, 'guru');
+            if (!Array.isArray(db.remedialSubmissions)) db.remedialSubmissions = [];
+            const item = db.remedialSubmissions.find((x) => x.id === norm(b.id));
+            if (!item) throw new Error('Pengajuan remedial/pengayaan tidak ditemukan.');
+            if (b.cappedScore !== undefined && b.cappedScore !== '') {
+              const sc = clamp(Number(b.cappedScore), 0, 98);
+              item.cappedScore = sc;
+              item.finalExamScore = sc;
+            }
+            if (norm(b.status)) item.status = norm(b.status);
+            if (b.note !== undefined && norm(b.note)) item.aiFeedback = norm(b.note);
+            item.gradedAt = nowIso();
+            saveDb(db);
+            return { ok: true, submission: item };
+          }
+
+          case 't_reviewIntegrity': {
+            const actor = requireAuth(db, b.token, 'guru');
+            const p = db.progress.find((x) => x.id === norm(b.progressId));
+            if (!p) throw new Error('Data progres modul tidak ditemukan.');
+            const mod = db.modules.find((m) => m.id === p.moduleId);
+            const ig = ensureIntegrityObj(p);
+            if (norm(b.decision) === 'reset') {
+              db.attempts = (db.attempts || []).filter((a) => !(a.siswaId === p.siswaId && a.moduleId === p.moduleId));
+              p.pretestAttempts = 0; p.pretestBest = null; p.pretestDoneAt = '';
+              p.materialDoneAt = '';
+              p.reflectionText = ''; p.reflectionSelf = {}; p.reflectionSubmittedAt = ''; p.reflectionLevels = {}; p.reflectionScore = null; p.reflectionFeedback = '';
+              p.independentText = ''; p.independentSelf = {}; p.independentSubmittedAt = ''; p.independentLevels = {}; p.independentScore = null; p.independentFeedback = '';
+              p.projectText = ''; p.projectSelf = {}; p.projectSubmittedAt = ''; p.projectLevels = {}; p.projectScore = null; p.projectFeedback = '';
+              p.finalAttempts = 0; p.finalBest = null; p.finalDoneAt = '';
+              p.totalScore = null; p.predicate = ''; p.passed = false; p.gradedBy = '';
+              p.integrityFlag = false;
+              p.integrity = { flagged: false, severity: 'bersih', penalty: 0, pendingReview: false, teacherApproved: false, flags: [] };
+              p.teacherNote = norm(b.note) || 'Tahapan modul direset oleh Guru untuk dikerjakan ulang secara jujur.';
+              p.updatedAt = nowIso();
+              saveDb(db);
+              return { ok: true, progress: p };
+            }
+            ig.teacherApproved = true;
+            ig.pendingReview = false;
+            ig.approvedBy = actor.rec.email;
+            ig.approvedAt = nowIso();
+            if (norm(b.note)) p.teacherNote = norm(b.note);
+            const kkm = mod ? Number(mod.kkm || 75) : 75;
+            const eff = b.overrideScore !== undefined && b.overrideScore !== ''
+              ? clamp(Number(b.overrideScore), 0, 100)
+              : (ig.authenticScore != null ? Number(ig.authenticScore) : Number(p.totalScore || 0));
+            if (b.overrideScore !== undefined && b.overrideScore !== '') {
+              p.totalScore = eff;
+              ig.authenticScore = eff;
+            }
+            p.predicate = predicateOf(eff);
+            p.passed = eff >= kkm || Boolean(b.forceUnlock);
+            p.gradedBy = `Diverifikasi Guru (${actor.rec.nama})`;
+            p.updatedAt = nowIso();
+            saveDb(db);
+            return { ok: true, progress: p };
+          }
+
+          case 't_bulkUpdateModules': {
+            requireAuth(db, b.token, 'guru');
+            const ids = Array.isArray(b.moduleIds) ? b.moduleIds : [];
+            if (!ids.length) throw new Error('Pilih minimal satu modul untuk diubah massal.');
+            let updated = 0;
+            db.modules.forEach((m) => {
+              if (!ids.includes(m.id)) return;
+              if (b.weights && typeof b.weights === 'object') {
+                const curW = weightsOf(m);
+                m.weights = {
+                  reflection: b.enableReflection === false ? 0 : (b.weights.reflection !== undefined ? Number(b.weights.reflection) : curW.reflection),
+                  independent: b.enableIndependent === false ? 0 : (b.weights.independent !== undefined ? Number(b.weights.independent) : curW.independent),
+                  project: b.enableProject === false ? 0 : (b.weights.project !== undefined ? Number(b.weights.project) : curW.project),
+                  test: b.weights.test !== undefined ? Number(b.weights.test) : curW.test
+                };
+              }
+              if (b.kkm !== undefined && b.kkm !== '') m.kkm = clamp(Number(b.kkm), 0, 100);
+              if (b.published !== undefined && b.published !== '') m.published = Boolean(b.published === true || String(b.published) === 'true');
+              if (b.minWords !== undefined && b.minWords !== '') {
+                const mw = clamp(Number(b.minWords), 5, 500);
+                ['reflection', 'independent', 'project'].forEach((k) => {
+                  m[k] = { ...(m[k] || {}), minWords: mw };
+                });
+              }
+              updated++;
+            });
+            saveDb(db);
+            return { ok: true, updated };
           }
 
           default:

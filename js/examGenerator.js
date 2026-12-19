@@ -35,7 +35,15 @@
     lmsCountPg: 10,
     lmsCountPgk: 5,
     omrExamId: '',
+    paperSize: 'A4', // 'A4' | 'F4' | 'Legal' | 'Letter'
     questions: []
+  };
+
+  const DOC_PAPERS = {
+    A4: { label: 'A4 (21.0 × 29.7 cm)', cssSize: '210mm 297mm', sheetW: '210mm', wordSize: '21.0cm 29.7cm' },
+    F4: { label: 'F4 / Folio (21.5 × 33.0 cm)', cssSize: '215mm 330mm', sheetW: '215mm', wordSize: '21.5cm 33.0cm' },
+    Legal: { label: 'Legal (21.6 × 35.6 cm)', cssSize: '216mm 356mm', sheetW: '216mm', wordSize: '21.59cm 35.56cm' },
+    Letter: { label: 'Letter (21.6 × 27.9 cm)', cssSize: '216mm 279mm', sheetW: '216mm', wordSize: '21.59cm 27.94cm' }
   };
 
   function esc(s) {
@@ -190,39 +198,51 @@
     const bentuk = [pgCnt ? 'PG' : '', pgkCnt ? 'PG Kompleks' : '', isCnt ? 'Isian Singkat' : ''].filter(Boolean).join(', ') || 'PG';
 
     return `
-      <table style="width:100%;border-collapse:collapse;border-bottom:3px solid #000;margin-bottom:10px;">
+      <table style="width:100%;border-collapse:collapse;border-bottom:3.5px double #000;margin-bottom:10px;">
         <tr>
-          <td style="width:70px;text-align:center;vertical-align:middle;padding-bottom:6px;">
+          <td style="width:72px;text-align:center;vertical-align:middle;padding:2px 4px 8px;">
             <img src="${esc(logoUrl)}" width="58" height="58" style="object-fit:contain;" />
           </td>
-          <td style="text-align:center;vertical-align:middle;padding-bottom:6px;line-height:1.25;">
-            <div style="font-size:11pt;font-weight:bold;">${esc(egState.kemenagLine1)}</div>
+          <td style="text-align:center;vertical-align:middle;padding:2px 6px 8px;line-height:1.25;">
+            <div style="font-size:11pt;font-weight:bold;letter-spacing:0.2px;">${esc(egState.kemenagLine1)}</div>
             <div style="font-size:11pt;font-weight:bold;">${esc(egState.kemenagLine2)}</div>
-            <div style="font-size:12.5pt;font-weight:bold;">${esc(egState.kemenagLine3)}</div>
+            <div style="font-size:13pt;font-weight:bold;">${esc(egState.kemenagLine3)}</div>
             <div style="font-size:9.5pt;font-style:italic;">${esc(egState.alamat)}</div>
             <div style="font-size:9pt;font-style:italic;">${esc(egState.kontak)}</div>
           </td>
-          <td style="width:70px;text-align:center;vertical-align:middle;padding-bottom:6px;">
+          <td style="width:72px;text-align:center;vertical-align:middle;padding:2px 4px 8px;">
             <img src="${esc(logoUrl)}" width="58" height="58" style="object-fit:contain;" />
           </td>
         </tr>
       </table>
-      <div style="text-align:center;font-weight:bold;font-size:11.5pt;margin:8px 0 10px;line-height:1.3;">
+      <div style="text-align:center;font-weight:bold;font-size:11.5pt;margin:8px 0 10px;line-height:1.35;">
         <div>${esc(docTitle)}</div>
         <div>TAHUN PELAJARAN ${esc(egState.tahunPelajaran)}</div>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:10.5pt;margin-bottom:12px;">
         <tr>
-          <td style="width:18%;">Nama Madrasah</td><td style="width:32%;">: ${esc(egState.madrasah)}</td>
-          <td style="width:16%;">Bentuk Soal</td><td style="width:34%;">: ${esc(bentuk)}</td>
+          <td style="width:17%;padding:2px 0;vertical-align:top;">Nama Madrasah</td>
+          <td style="width:2%;padding:2px 0;vertical-align:top;">:</td>
+          <td style="width:33%;padding:2px 6px 2px 0;vertical-align:top;">${esc(egState.madrasah)}</td>
+          <td style="width:15%;padding:2px 0;vertical-align:top;">Bentuk Soal</td>
+          <td style="width:2%;padding:2px 0;vertical-align:top;">:</td>
+          <td style="width:31%;padding:2px 0;vertical-align:top;">${esc(bentuk)}</td>
         </tr>
         <tr>
-          <td>Mata Pelajaran</td><td>: ${esc(egState.subject)}</td>
-          <td>Jumlah Soal</td><td>: ${egState.questions.length}</td>
+          <td style="padding:2px 0;vertical-align:top;">Mata Pelajaran</td>
+          <td style="padding:2px 0;vertical-align:top;">:</td>
+          <td style="padding:2px 6px 2px 0;vertical-align:top;">${esc(egState.subject)}</td>
+          <td style="padding:2px 0;vertical-align:top;">Jumlah Soal</td>
+          <td style="padding:2px 0;vertical-align:top;">:</td>
+          <td style="padding:2px 0;vertical-align:top;">${egState.questions.length} Butir</td>
         </tr>
         <tr>
-          <td>Kelas/Semester</td><td>: ${esc(egState.kelasSemester)}</td>
-          <td>Penyusun</td><td>: ${esc(egState.penyusun)}</td>
+          <td style="padding:2px 0;vertical-align:top;">Kelas/Semester</td>
+          <td style="padding:2px 0;vertical-align:top;">:</td>
+          <td style="padding:2px 6px 2px 0;vertical-align:top;">${esc(egState.kelasSemester)}</td>
+          <td style="padding:2px 0;vertical-align:top;">Penyusun</td>
+          <td style="padding:2px 0;vertical-align:top;">:</td>
+          <td style="padding:2px 0;vertical-align:top;">${esc(egState.penyusun)}</td>
         </tr>
       </table>
     `;
@@ -259,62 +279,102 @@
     let body = '';
 
     if (pgQs.length) {
-      body += `<div style="font-weight:bold;font-size:11pt;margin:10px 0 6px;">Pilihan Ganda</div>`;
+      body += `<div style="font-weight:bold;font-size:11pt;margin:10px 0 6px;border-bottom:1px solid #cbd5e1;padding-bottom:2px;">A. Pilihan Ganda</div>`;
       pgQs.forEach((q) => {
         q._num = no++;
+        const optsRows = (q.options || [])
+          .map(
+            (o) => `
+              <tr>
+                <td style="width:20px;vertical-align:top;padding:1px 0;">${esc(o.id)}.</td>
+                <td style="vertical-align:top;padding:1px 0;text-align:justify;">${esc(o.text)}</td>
+              </tr>`
+          )
+          .join('');
         body += `
-          <div style="margin-bottom:10px;page-break-inside:avoid;">
-            <div><strong>${q._num}.</strong> ${esc(q.text)}</div>
-            <div style="padding-left:18px;margin-top:3px;">
-              ${(q.options || []).map((o) => `<div>${esc(o.id)}. ${esc(o.text)}</div>`).join('')}
-            </div>
-          </div>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:9px;page-break-inside:avoid;">
+            <tr>
+              <td style="width:26px;vertical-align:top;font-weight:bold;">${q._num}.</td>
+              <td style="vertical-align:top;text-align:justify;">
+                <div>${esc(q.text)}</div>
+                <table style="width:100%;border-collapse:collapse;margin-top:3px;font-size:10.5pt;">${optsRows}</table>
+              </td>
+            </tr>
+          </table>
         `;
       });
     }
 
     if (pgkQs.length) {
-      body += `<div style="font-weight:bold;font-size:11pt;margin:14px 0 6px;">Pilihan Ganda Kompleks</div>`;
+      body += `<div style="font-weight:bold;font-size:11pt;margin:14px 0 6px;border-bottom:1px solid #cbd5e1;padding-bottom:2px;">B. Pilihan Ganda Kompleks (Pilih lebih dari satu jawaban benar)</div>`;
       pgkQs.forEach((q) => {
         q._num = no++;
         body += `
-          <div style="margin-bottom:12px;page-break-inside:avoid;">
-            <div style="margin-bottom:4px;"><strong>${q._num}.</strong> ${esc(q.text)}</div>
-            <table style="width:100%;border-collapse:collapse;font-size:10pt;">
-              ${(q.options || [])
-                .map(
-                  (o, idx) => `
-                  <tr>
-                    <td style="width:28px;border:1px solid #000;text-align:center;padding:4px;">${idx + 1}</td>
-                    <td style="border:1px solid #000;padding:4px 8px;">${esc(o.text)}</td>
-                  </tr>
-                `
-                )
-                .join('')}
-            </table>
-          </div>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:11px;page-break-inside:avoid;">
+            <tr>
+              <td style="width:26px;vertical-align:top;font-weight:bold;">${q._num}.</td>
+              <td style="vertical-align:top;text-align:justify;">
+                <div style="margin-bottom:5px;">${esc(q.text)}</div>
+                <table style="width:100%;border-collapse:collapse;font-size:10pt;">
+                  ${(q.options || [])
+                    .map(
+                      (o, idx) => `
+                      <tr>
+                        <td style="width:30px;border:1px solid #000;text-align:center;padding:4px;font-weight:bold;">${idx + 1}</td>
+                        <td style="border:1px solid #000;padding:4px 8px;text-align:justify;">${esc(o.text)}</td>
+                      </tr>
+                    `
+                    )
+                    .join('')}
+                </table>
+              </td>
+            </tr>
+          </table>
         `;
       });
     }
 
     if (isQs.length) {
-      body += `<div style="font-weight:bold;font-size:11pt;margin:14px 0 6px;">Isian Singkat</div>`;
+      body += `<div style="font-weight:bold;font-size:11pt;margin:14px 0 6px;border-bottom:1px solid #cbd5e1;padding-bottom:2px;">C. Isian Singkat</div>`;
       isQs.forEach((q) => {
         q._num = no++;
-        body += `<div style="margin-bottom:10px;page-break-inside:avoid;"><strong>${q._num}.</strong> ${esc(q.text)}</div>`;
+        body += `
+          <table style="width:100%;border-collapse:collapse;margin-bottom:9px;page-break-inside:avoid;">
+            <tr>
+              <td style="width:26px;vertical-align:top;font-weight:bold;">${q._num}.</td>
+              <td style="vertical-align:top;text-align:justify;">${esc(q.text)}</td>
+            </tr>
+          </table>`;
       });
     }
 
-    // Halaman Kunci Jawaban + TTD
-    let keyHtml = `<div style="page-break-before:always;"></div><div style="font-weight:bold;font-size:11.5pt;margin-bottom:8px;">Kunci Jawaban</div>`;
+    // Halaman Kunci Jawaban (ringkas 2 kolom agar muat rapi bersama TTD)
+    const keyGrid = (items, fmt) => {
+      const half = Math.ceil(items.length / 2);
+      const left = items.slice(0, half);
+      const right = items.slice(half);
+      return `
+        <table style="width:100%;border-collapse:collapse;font-size:10.5pt;margin-top:4px;margin-bottom:8px;">
+          ${left
+            .map((lq, i) => {
+              const rq = right[i];
+              return `<tr>
+                <td style="width:50%;padding:2px 8px 2px 12px;vertical-align:top;"><strong>${lq._num}.</strong> ${esc(fmt(lq))}</td>
+                <td style="width:50%;padding:2px 8px;vertical-align:top;">${rq ? `<strong>${rq._num}.</strong> ${esc(fmt(rq))}` : ''}</td>
+              </tr>`;
+            })
+            .join('')}
+        </table>`;
+    };
+    let keyHtml = `<div style="page-break-before:always;"></div><div style="font-weight:bold;font-size:12pt;margin-bottom:8px;border-bottom:2px solid #000;padding-bottom:4px;">KUNCI JAWABAN — ${esc(egState.examType)}</div>`;
     if (pgQs.length) {
-      keyHtml += `<div style="font-weight:bold;margin-top:6px;">Pilihan Ganda</div><div style="padding-left:14px;">${pgQs.map((q) => `<div>${q._num}. ${esc((q.answer || []).join(', '))}</div>`).join('')}</div>`;
+      keyHtml += `<div style="font-weight:bold;margin-top:6px;">A. Pilihan Ganda</div>${keyGrid(pgQs, (q) => (q.answer || []).join(', '))}`;
     }
     if (pgkQs.length) {
-      keyHtml += `<div style="font-weight:bold;margin-top:6px;">Pilihan Ganda Kompleks</div><div style="padding-left:14px;">${pgkQs.map((q) => `<div>${q._num}. ${esc((q.answer || []).join(','))}</div>`).join('')}</div>`;
+      keyHtml += `<div style="font-weight:bold;margin-top:6px;">B. Pilihan Ganda Kompleks</div>${keyGrid(pgkQs, (q) => (q.answer || []).join(', '))}`;
     }
     if (isQs.length) {
-      keyHtml += `<div style="font-weight:bold;margin-top:6px;">Isian Singkat</div><div style="padding-left:14px;">${isQs.map((q) => `<div>${q._num}. ${esc((q.answer || []).join(' / '))}</div>`).join('')}</div>`;
+      keyHtml += `<div style="font-weight:bold;margin-top:6px;">C. Isian Singkat</div>${keyGrid(isQs, (q) => (q.answer || []).join(' / '))}`;
     }
 
     return buildKopAndMetaHtml(`SOAL ${egState.examType}`) + body + keyHtml + buildSignatureHtml();
@@ -419,14 +479,18 @@
   }
 
   function downloadWordDoc(filename, bodyHtml) {
+    const paper = DOC_PAPERS[egState.paperSize] || DOC_PAPERS.A4;
     const html = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
       <head><meta charset="utf-8"/><title>${esc(filename)}</title>
       <style>
-        @page { size: A4; margin: 1.5cm; }
-        body { font-family: "Times New Roman", Georgia, serif; font-size: 11pt; color: #000; line-height: 1.4; }
+        @page Section1 { size: ${paper.wordSize}; margin: 1.4cm 1.5cm 1.4cm 1.5cm; mso-header-margin: 1cm; mso-footer-margin: 1cm; }
+        div.Section1 { page: Section1; }
+        body { font-family: "Times New Roman", Georgia, serif; font-size: 11pt; color: #000; line-height: 1.38; }
+        thead { display: table-header-group; }
+        tr { page-break-inside: avoid; }
       </style></head>
-      <body>${bodyHtml}</body></html>
+      <body><div class="Section1">${bodyHtml}</div></body></html>
     `;
     const blob = new Blob(['\uFEFF', html], { type: 'application/msword;charset=utf-8' });
     const a = document.createElement('a');
@@ -437,18 +501,35 @@
   }
 
   function openPdfPrintWindow(title, bodyHtml) {
+    const pKey = DOC_PAPERS[egState.paperSize] ? egState.paperSize : 'A4';
+    const paper = DOC_PAPERS[pKey];
     const w = window.open('', '_blank');
     if (!w) throw new Error('Pop-up diblokir browser. Izinkan pop-up untuk export PDF.');
     w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"/><title>${esc(title)}</title>
+      <style id="egDynPage">@page { size: ${paper.cssSize}; margin: 13mm; }</style>
       <style>
-        @page { size: A4; margin: 14mm; }
-        body { font-family: "Times New Roman", Georgia, serif; font-size: 11pt; color: #000; line-height: 1.42; margin: 0; background: #e2e8f0; }
-        .toolbar { font-family: Arial, sans-serif; padding: 10px 16px; background: #064e3b; color: #fff; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+        body { font-family: "Times New Roman", Georgia, serif; font-size: 11pt; color: #000; line-height: 1.4; margin: 0; background: #e2e8f0; }
+        .toolbar { font-family: Arial, sans-serif; padding: 10px 16px; background: #064e3b; color: #fff; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; position: sticky; top: 0; z-index: 10; }
+        .toolbar-actions { display: flex; align-items: center; gap: 8px; }
+        .toolbar select { background: #ecfdf5; color: #064e3b; border: 1px solid #a7f3d0; padding: 6px 10px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; }
         .toolbar button { background: #fff; color: #064e3b; border: none; padding: 7px 14px; border-radius: 8px; font-weight: 800; cursor: pointer; }
-        .sheet { max-width: 210mm; margin: 12px auto; background: #fff; padding: 14mm; box-shadow: 0 2px 10px rgba(0,0,0,0.12); }
+        .sheet { max-width: ${paper.sheetW}; margin: 12px auto; background: #fff; padding: 13mm; box-shadow: 0 2px 12px rgba(0,0,0,0.12); box-sizing: border-box; }
+        thead { display: table-header-group; }
+        tr { page-break-inside: avoid; }
         @media print { body { background: #fff; } .toolbar { display: none; } .sheet { margin: 0; padding: 0; box-shadow: none; max-width: none; } }
       </style></head><body>
-      <div class="toolbar"><span><strong>${esc(title)}</strong> — Siap Simpan sebagai PDF</span><button onclick="window.print()">🖨 Simpan / Cetak PDF</button></div>
+      <div class="toolbar">
+        <span><strong>${esc(title)}</strong> — Kertas: <span id="egLblPaper">${esc(paper.label)}</span></span>
+        <div class="toolbar-actions">
+          <select onchange="(function(v){var m={A4:['210mm 297mm','210mm','A4 (21.0 × 29.7 cm)'],F4:['215mm 330mm','215mm','F4 / Folio (21.5 × 33.0 cm)'],Legal:['216mm 356mm','216mm','Legal (21.6 × 35.6 cm)'],Letter:['216mm 279mm','216mm','Letter (21.6 × 27.9 cm)']};var c=m[v]||m.A4;document.getElementById('egDynPage').textContent='@page { size: '+c[0]+'; margin: 13mm; }';document.querySelector('.sheet').style.maxWidth=c[1];document.getElementById('egLblPaper').textContent=c[2];})(this.value)">
+            <option value="A4" ${pKey === 'A4' ? 'selected' : ''}>Kertas A4</option>
+            <option value="F4" ${pKey === 'F4' ? 'selected' : ''}>Kertas F4 / Folio</option>
+            <option value="Legal" ${pKey === 'Legal' ? 'selected' : ''}>Kertas Legal</option>
+            <option value="Letter" ${pKey === 'Letter' ? 'selected' : ''}>Kertas Letter</option>
+          </select>
+          <button onclick="window.print()">🖨 Simpan / Cetak PDF</button>
+        </div>
+      </div>
       <div class="sheet">${bodyHtml}</div>
       </body></html>`);
     w.document.close();
@@ -517,28 +598,39 @@
           <!-- Kanan: Bank Soal & Download 3 Dokumen -->
           <div class="xl:col-span-7 space-y-4">
             <!-- Download Word & PDF -->
-            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
-              <h4 class="text-sm font-extrabold text-slate-900 border-b pb-2">2. Download Dokumen Siap Cetak (${egState.questions.length} Soal)</h4>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                <h4 class="text-sm font-extrabold text-slate-900">2. Download Dokumen Siap Cetak (${egState.questions.length} Soal)</h4>
+                <div class="flex items-center gap-2">
+                  <label class="text-[11px] font-bold text-slate-600">Ukuran Kertas:</label>
+                  <select id="egPaperSize" class="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/50 font-extrabold text-slate-900">
+                    <option value="A4" ${egState.paperSize === 'A4' ? 'selected' : ''}>A4 (21 × 29.7 cm)</option>
+                    <option value="F4" ${egState.paperSize === 'F4' ? 'selected' : ''}>F4 / Folio (21.5 × 33 cm)</option>
+                    <option value="Legal" ${egState.paperSize === 'Legal' ? 'selected' : ''}>Legal (21.6 × 35.6 cm)</option>
+                    <option value="Letter" ${egState.paperSize === 'Letter' ? 'selected' : ''}>Letter (21.6 × 27.9 cm)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
                   <div class="font-extrabold text-emerald-950">📄 Lembar Soal + Kunci</div>
-                  <div class="flex gap-1.5">
-                    <button type="button" id="btnEgWordSoal" class="flex-1 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold">Word</button>
-                    <button type="button" id="btnEgPdfSoal" class="flex-1 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold">PDF</button>
+                  <div class="flex gap-2">
+                    <button type="button" id="btnEgWordSoal" class="flex-1 min-h-[38px] py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold transition">Word</button>
+                    <button type="button" id="btnEgPdfSoal" class="flex-1 min-h-[38px] py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold transition">PDF</button>
                   </div>
                 </div>
-                <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
                   <div class="font-extrabold text-indigo-950">📊 Kisi-Kisi Soal</div>
-                  <div class="flex gap-1.5">
-                    <button type="button" id="btnEgWordKisi" class="flex-1 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold">Word</button>
-                    <button type="button" id="btnEgPdfKisi" class="flex-1 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold">PDF</button>
+                  <div class="flex gap-2">
+                    <button type="button" id="btnEgWordKisi" class="flex-1 min-h-[38px] py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold transition">Word</button>
+                    <button type="button" id="btnEgPdfKisi" class="flex-1 min-h-[38px] py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold transition">PDF</button>
                   </div>
                 </div>
-                <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
                   <div class="font-extrabold text-amber-950">🪪 Kartu Soal</div>
-                  <div class="flex gap-1.5">
-                    <button type="button" id="btnEgWordKartu" class="flex-1 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold">Word</button>
-                    <button type="button" id="btnEgPdfKartu" class="flex-1 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold">PDF</button>
+                  <div class="flex gap-2">
+                    <button type="button" id="btnEgWordKartu" class="flex-1 min-h-[38px] py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold transition">Word</button>
+                    <button type="button" id="btnEgPdfKartu" class="flex-1 min-h-[38px] py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold transition">PDF</button>
                   </div>
                 </div>
               </div>
@@ -680,6 +772,9 @@
         egState[el.getAttribute('data-eg-meta')] = el.value;
       });
     });
+    document.getElementById('egPaperSize')?.addEventListener('change', (e) => {
+      egState.paperSize = e.target.value || 'A4';
+    });
     document.getElementById('btnEgDlExcelTpl')?.addEventListener('click', async () => {
       try { await downloadExcelTemplate(); host.showToast('Template Excel 3-Tab (.xlsx) diunduh!', 'success'); }
       catch (err) { host.showToast(err.message, 'error'); }
@@ -705,13 +800,13 @@
       const pool = res.questions || [];
       const pick = (type, n) => pool.filter((q) => q.qType === type).slice(0, n).map((q) => ({
         ...q,
-        weight: type === 'pgk' ? 4 : 2,
-        indikator: q.topic ? `Peserta didik mampu memahami ${q.topic}` : '-',
-        sumber: 'Bank Soal LMS MAN 1 Muba',
-        materi: q.topic || '-',
-        kesukaran: 'Sedang',
-        atp: '-',
-        kognitif: 'C3'
+        weight: Number(q.weight || (type === 'pgk' ? 4 : 2)),
+        indikator: q.indikator || (q.topic ? `Peserta didik mampu memahami ${q.topic}` : '-'),
+        sumber: q.sumber || 'Bank Soal LMS MAN 1 Muba',
+        materi: q.materi || q.topic || '-',
+        kesukaran: q.kesukaran || 'Sedang',
+        atp: q.atp || '-',
+        kognitif: q.kognitif || 'C3'
       }));
       const added = pick('pg', egState.lmsCountPg).concat(pick('pgk', egState.lmsCountPgk));
       egState.questions = egState.questions.concat(added);
@@ -736,12 +831,12 @@
         })) : [],
         answer: Array.isArray(q.answer) ? q.answer : (q.acceptAnswers || []),
         weight: Number(q.weight || (q.qType === 'isian' ? 5 : q.qType === 'pgk' ? 4 : 2)),
-        indikator: q.topic ? `Peserta didik mampu memahami ${q.topic}` : '-',
-        sumber: `Paket OMR: ${found.title}`,
-        materi: q.topic || '-',
-        kesukaran: 'Sedang',
-        atp: '-',
-        kognitif: 'C3'
+        indikator: q.indikator || (q.topic ? `Peserta didik mampu memahami ${q.topic}` : '-'),
+        sumber: q.sumber || `Paket OMR: ${found.title}`,
+        materi: q.materi || q.topic || '-',
+        kesukaran: q.kesukaran || 'Sedang',
+        atp: q.atp || '-',
+        kognitif: q.kognitif || 'C3'
       }));
       egState.questions = egState.questions.concat(mapped);
       host.showToast(`${mapped.length} soal dari ujian OMR "${found.title}" ditambahkan!`, 'success');

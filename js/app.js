@@ -155,7 +155,10 @@
     copyAttempts: 0,
     pasteAttempts: 0,
     bulkInserts: 0,
+    burstPasteCount: 0,
     keystrokes: 0,
+    backspaceCount: 0,
+    lastInputAt: 0,
     honeypotTriggered: false,
     fullscreenExits: 0,
     handsOffScanCount: 0,
@@ -174,7 +177,10 @@
       this.copyAttempts = 0;
       this.pasteAttempts = 0;
       this.bulkInserts = 0;
+      this.burstPasteCount = 0;
       this.keystrokes = 0;
+      this.backspaceCount = 0;
+      this.lastInputAt = 0;
       this.honeypotTriggered = false;
       this.fullscreenExits = 0;
       this.handsOffScanCount = 0;
@@ -207,7 +213,9 @@
         copyAttempts: this.copyAttempts,
         pasteAttempts: this.pasteAttempts,
         bulkInserts: this.bulkInserts,
+        burstPasteCount: this.burstPasteCount,
         keystrokes: this.keystrokes,
+        backspaceCount: this.backspaceCount,
         honeypotTriggered: this.honeypotTriggered,
         fullscreenExits: this.fullscreenExits,
         handsOffScanCount: this.handsOffScanCount,
@@ -765,9 +773,15 @@
         </button>
       </form>
 
-      <div class="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+      <div class="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
         <div>• Belum punya akun? Pilih tab <strong>Registrasi Siswa</strong> lalu pilih nama Anda sesuai daftar kelas resmi MAN 1 Muba.</div>
         <div>• Nama sudah terdaftar atau Anda siswa pindahan baru? Pilih tab <strong>Siswa Baru / Email</strong> untuk konfirmasi ke Guru Mapel.</div>
+        <div class="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2">
+          <span class="text-[11px] text-slate-500">Ingin mencoba tampilan siswa?</span>
+          <button type="button" id="btnDummyStudentLogin" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-extrabold text-[11px] transition">
+            🧪 Login Simulasi Siswa Dummy (X.A)
+          </button>
+        </div>
       </div>
     `;
   }
@@ -991,6 +1005,12 @@
         e.preventDefault();
         const fd = new FormData(fLogin);
         await doLogin(fd.get('email'), fd.get('password'));
+      });
+    }
+    const btnDummyStu = document.getElementById('btnDummyStudentLogin');
+    if (btnDummyStu) {
+      btnDummyStu.addEventListener('click', async () => {
+        await doLogin('uji.xa@mansamuba.id', 'Siswa2026!');
       });
     }
 
@@ -1470,7 +1490,9 @@
       { id: 'dashboard', icon: '📊', label: 'Dashboard', desc: 'Biodata & progres' },
       { id: 'profil', icon: '👤', label: 'Profil', desc: 'Biodata & ubah akun' },
       { id: 'modul', icon: '📚', label: 'Modul', desc: `${state.modules.length} modul belajar` },
-      { id: 'latihan', icon: '🎯', label: 'Latihan Mandiri', desc: 'Kapanpun & pembahasan' }
+      { id: 'latihan', icon: '🎯', label: 'Latihan Mandiri', desc: 'Kapanpun & pembahasan' },
+      { id: 'ulangan', icon: '📝', label: 'Hasil Ulangan & Remedial', desc: 'Evaluasi & perbaikan nilai' },
+      { id: 'rapor', icon: '🎓', label: 'Perkiraan Nilai Rapor', desc: 'Akumulasi modul & ujian' }
     ];
 
     const collapsed = Boolean(state.stuSidebarCollapsed);
@@ -1479,6 +1501,8 @@
     if (state.stuNav === 'dashboard') bodyHtml = renderStudentDashboardView();
     else if (state.stuNav === 'profil') bodyHtml = renderStudentProfileView();
     else if (state.stuNav === 'latihan') bodyHtml = renderStudentPracticeView();
+    else if (state.stuNav === 'ulangan') bodyHtml = window.StudentOutcomes ? window.StudentOutcomes.renderStudentExamsTab({ user: state.user, progress: state.myProgress }) : '';
+    else if (state.stuNav === 'rapor') bodyHtml = window.StudentOutcomes ? window.StudentOutcomes.renderStudentRaporTab({ user: state.user, progress: state.myProgress }) : '';
     else bodyHtml = renderStudentModulesView();
 
     return `
@@ -2276,8 +2300,16 @@
           </article>
 
           <div class="flex items-center justify-between pt-2">
+          <div id="materialBottomSentinel" class="mt-6 p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="matTimerPill" class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 font-extrabold">⏱ Memeriksa waktu baca...</span>
+              <span id="matScrollPill" class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold">📜 Scroll sampai bagian bawah materi</span>
+            </div>
+            <span class="text-[11px] text-slate-500">Bacalah materi dengan saksama sebelum melanjutkan.</span>
+          </div>
+          <div class="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <button type="button" data-stu-stage="pretest" class="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">← Lihat Pre-Test</button>
-            <button type="button" id="btnFinishMaterial" class="px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm shadow-md">
+            <button type="button" id="btnFinishMaterial" data-mat-done="${prog && prog.materialDoneAt ? '1' : '0'}" class="px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-sm shadow-md transition">
               Selesai Pelajari Materi & Lanjut ke Refleksi →
             </button>
           </div>
@@ -2441,15 +2473,33 @@
         ${
           ui.allowUpload
             ? `
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1.5">Unggah Catatan / Bukti Karya (Opsional — Otomatis ke Google Drive):</label>
-            <label class="upload-dropzone block rounded-2xl p-4 text-center cursor-pointer bg-slate-50/70">
-              <input type="file" id="inputStageFile" class="hidden" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.ppt,.pptx,.txt" />
-              <div class="text-emerald-700 font-bold text-xs sm:text-sm">
-                ${staged ? `📄 Siap Diunggah: ${esc(staged.fileName)}` : '📤 Klik untuk Memilih Berkas (Opsional — PDF, Foto Catatan, Dokumen)'}
-              </div>
-              <p class="text-[11px] text-slate-500 mt-0.5">Maks. 8 MB • Opsional sebagai penguat bukti kesungguhan belajar.</p>
+          <div class="space-y-3">
+            <label class="block text-xs font-bold text-slate-700">
+              ${kind === 'project' ? 'Bukti Belajar Non-Teks — Foto Tulisan Tangan/Karya (Kompresi Otomatis) atau Rekaman Suara 30–60 Detik:' : 'Unggah Catatan / Bukti Karya (Opsional — Otomatis ke Google Drive):'}
             </label>
+            <label class="upload-dropzone block rounded-2xl p-4 text-center cursor-pointer bg-slate-50/70">
+              <input type="file" id="inputStageFile" class="hidden" accept="${kind === 'project' ? 'image/*,.pdf,audio/*,.doc,.docx,.ppt,.pptx' : '.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.ppt,.pptx,.txt'}" />
+              <div class="text-emerald-700 font-bold text-xs sm:text-sm">
+                ${staged ? `📄 Siap Diunggah: ${esc(staged.fileName)}` : (kind === 'project' ? '📷 Klik untuk Unggah Foto Tulisan Tangan / Karya (Otomatis Dikompres) atau PDF' : '📤 Klik untuk Memilih Berkas (Opsional — PDF, Foto Catatan, Dokumen)')}
+              </div>
+              <p class="text-[11px] text-slate-500 mt-0.5">Foto otomatis dikompres agar ringan • Maks. 8 MB.</p>
+            </label>
+            ${
+              kind === 'project'
+                ? `
+                <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                  <div>
+                    <div class="font-extrabold text-indigo-950">🎙️ Atau Rekam Penjelasan Suara Langsung (30–60 Detik)</div>
+                    <div id="audioRecStatus" class="text-[11px] text-indigo-800">Rekam penjelasan lisan dengan suara Anda sendiri sebagai bukti keaslian belajar.</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="btnToggleAudioRec" class="min-h-[38px] px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold transition">🎙️ Mulai Rekam</button>
+                  </div>
+                  <audio id="audioRecPreview" controls class="hidden w-full mt-2"></audio>
+                </div>
+                `
+                : ''
+            }
             ${
               existingFile
                 ? `<div class="mt-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs"><span class="font-bold text-emerald-900">✓ Berkas Terkumpul: ${esc(existingFile)}</span>${existingUrl ? `<a href="${esc(existingUrl)}" target="_blank" rel="noopener noreferrer" class="font-bold text-emerald-700 underline">Buka Berkas ↗</a>` : ''}</div>`
@@ -3063,6 +3113,26 @@
       });
     }
 
+    if (state.stuNav === 'ulangan' && window.StudentOutcomes) {
+      window.StudentOutcomes.bindStudentExamsEvents({
+        user: state.user,
+        progress: state.myProgress,
+        setLoader,
+        showToast,
+        render
+      });
+    }
+
+    if (state.stuNav === 'rapor' && window.StudentOutcomes) {
+      window.StudentOutcomes.bindStudentRaporEvents({
+        user: state.user,
+        progress: state.myProgress,
+        setLoader,
+        showToast,
+        render
+      });
+    }
+
     document.querySelectorAll('[data-stu-course]').forEach((b) => {
       b.addEventListener('click', () => {
         state.selectedCourseId = b.getAttribute('data-stu-course');
@@ -3092,9 +3162,51 @@
       });
     });
 
+    if (window.__matGateTimer) { clearInterval(window.__matGateTimer); window.__matGateTimer = null; }
     const btnMat = document.getElementById('btnFinishMaterial');
     if (btnMat) {
-      btnMat.addEventListener('click', async () => {
+      const alreadyDone = btnMat.getAttribute('data-mat-done') === '1';
+      const minSec = alreadyDone ? 0 : Math.max(0, Number(state.info.materialMinSec ?? 60));
+      let secLeft = minSec;
+      let scrolledBottom = alreadyDone || minSec === 0;
+      const timerPill = document.getElementById('matTimerPill');
+      const scrollPill = document.getElementById('matScrollPill');
+
+      const syncGate = () => {
+        const sentinel = document.getElementById('materialBottomSentinel');
+        if (sentinel && !scrolledBottom) {
+          const rect = sentinel.getBoundingClientRect();
+          if (rect.top <= window.innerHeight + 40) scrolledBottom = true;
+        }
+        if (timerPill) {
+          timerPill.textContent = secLeft <= 0 ? '✓ Waktu baca terpenuhi' : `⏱ Waktu baca tersisa: ${secLeft} dtk`;
+          timerPill.className = `px-2.5 py-1 rounded-lg font-extrabold ${secLeft <= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`;
+        }
+        if (scrollPill) {
+          scrollPill.textContent = scrolledBottom ? '✓ Bagian bawah materi telah dibaca' : '📜 Scroll sampai bagian bawah materi';
+          scrollPill.className = `px-2.5 py-1 rounded-lg font-bold ${scrolledBottom ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`;
+        }
+        btnMat.disabled = !(secLeft <= 0 && scrolledBottom);
+      };
+      syncGate();
+      const onMatScroll = () => syncGate();
+      window.addEventListener('scroll', onMatScroll, { passive: true });
+      if (secLeft > 0) {
+        window.__matGateTimer = setInterval(() => {
+          secLeft = Math.max(0, secLeft - 1);
+          syncGate();
+          if (secLeft <= 0 && scrolledBottom) {
+            clearInterval(window.__matGateTimer);
+            window.__matGateTimer = null;
+          }
+        }, 1000);
+      }
+
+      btnMat.addEventListener('click', async (e) => {
+        if (!e.isTrusted) integrityTracker.untrustedEvents++;
+        if (btnMat.disabled) return;
+        window.removeEventListener('scroll', onMatScroll);
+        if (window.__matGateTimer) { clearInterval(window.__matGateTimer); window.__matGateTimer = null; }
         const res = await window.LmsApi.callApi('materialDone', { moduleId: state.selectedModuleId });
         if (!res || !res.ok) return showToast((res && res.error) || 'Gagal menyimpan.', 'error');
         upsertMyProg(res.progress);
@@ -3104,20 +3216,29 @@
       });
     }
 
-    // Editor tulisan: penghitung kata, sensor anti-AI/automasi, blokir paste, & highlight kartu rubrik
+    // Editor tulisan: penghitung kata, sensor anti-AI/automasi, typing cadence, blokir paste, & highlight kartu rubrik
     const txtArea = document.getElementById('inputWrittenText');
     if (txtArea) {
       const minW = Number(txtArea.getAttribute('data-min-words') || 20);
       integrityTracker.lastLen = txtArea.value.length;
+      integrityTracker.lastInputAt = Date.now();
       txtArea.addEventListener('keydown', (e) => {
-        if (e.isTrusted) integrityTracker.keystrokes++;
-        else integrityTracker.untrustedEvents++;
+        if (e.isTrusted) {
+          integrityTracker.keystrokes++;
+          if (e.key === 'Backspace' || e.key === 'Delete') integrityTracker.backspaceCount++;
+        } else {
+          integrityTracker.untrustedEvents++;
+        }
       });
       txtArea.addEventListener('input', (e) => {
         if (!e.isTrusted) integrityTracker.untrustedEvents++;
+        const now = Date.now();
         const delta = txtArea.value.length - integrityTracker.lastLen;
-        if (delta > 25) integrityTracker.bulkInserts++;
+        const dt = now - (integrityTracker.lastInputAt || now);
+        if (delta > 30 && dt < 1000) integrityTracker.burstPasteCount++;
+        else if (delta > 25) integrityTracker.bulkInserts++;
         integrityTracker.lastLen = txtArea.value.length;
+        integrityTracker.lastInputAt = now;
         const c = wordCount(txtArea.value);
         const badge = document.getElementById('liveWordCount');
         if (badge) {
@@ -3154,6 +3275,31 @@
       });
     });
 
+    const compressImageIfNeeded = (file) => new Promise((resolve, reject) => {
+      if (!file || !/^image\//i.test(file.type)) {
+        window.LmsApi.readFileAsBase64(file).then(resolve).catch(reject);
+        return;
+      }
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxSide = 1280;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const cw = Math.max(1, Math.round(img.naturalWidth * scale));
+        const ch = Math.max(1, Math.round(img.naturalHeight * scale));
+        const can = document.createElement('canvas');
+        can.width = cw; can.height = ch;
+        can.getContext('2d').drawImage(img, 0, 0, cw, ch);
+        const dataUrl = can.toDataURL('image/jpeg', 0.74);
+        const base64 = dataUrl.split(',')[1] || '';
+        const cleanName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+        resolve({ fileName: cleanName, mimeType: 'image/jpeg', size: Math.round(base64.length * 0.75), base64 });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); window.LmsApi.readFileAsBase64(file).then(resolve).catch(reject); };
+      img.src = url;
+    });
+
     const fileInput = document.getElementById('inputStageFile');
     if (fileInput) {
       fileInput.addEventListener('change', async (e) => {
@@ -3162,11 +3308,69 @@
         const form = document.getElementById('formWrittenStage');
         const kind = form.getAttribute('data-kind');
         try {
-          state.pendingFiles[kind] = await window.LmsApi.readFileAsBase64(f);
-          showToast(`Berkas "${f.name}" siap diunggah.`, 'info');
+          state.pendingFiles[kind] = await compressImageIfNeeded(f);
+          showToast(`Berkas "${state.pendingFiles[kind].fileName}" siap diunggah (${Math.round((state.pendingFiles[kind].size || 0) / 1024)} KB).`, 'info');
           render();
         } catch (err) {
           showToast(err.message, 'error');
+        }
+      });
+    }
+
+    const btnRecAudio = document.getElementById('btnToggleAudioRec');
+    if (btnRecAudio) {
+      let mediaRec = null;
+      let recChunks = [];
+      let recSec = 0;
+      let recTimer = null;
+      btnRecAudio.addEventListener('click', async () => {
+        const statusEl = document.getElementById('audioRecStatus');
+        const previewEl = document.getElementById('audioRecPreview');
+        if (mediaRec && mediaRec.state === 'recording') {
+          mediaRec.stop();
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          recChunks = [];
+          recSec = 0;
+          mediaRec = new MediaRecorder(stream);
+          mediaRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+          mediaRec.onstop = () => {
+            clearInterval(recTimer);
+            stream.getTracks().forEach((t) => t.stop());
+            const blob = new Blob(recChunks, { type: mediaRec.mimeType || 'audio/webm' });
+            const reader = new FileReader();
+            reader.onload = () => {
+              const resStr = String(reader.result || '');
+              const b64 = resStr.includes(',') ? resStr.split(',')[1] : resStr;
+              state.pendingFiles.project = {
+                fileName: `Rekaman_Proyek_${Date.now()}.webm`,
+                mimeType: blob.type || 'audio/webm',
+                size: blob.size,
+                base64: b64
+              };
+              if (previewEl) {
+                previewEl.src = URL.createObjectURL(blob);
+                previewEl.classList.remove('hidden');
+              }
+              if (statusEl) statusEl.textContent = `✓ Rekaman suara (${recSec} detik) siap diunggah sebagai bukti proyek!`;
+              btnRecAudio.textContent = '🎙️ Rekam Ulang';
+              btnRecAudio.className = 'min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold transition';
+              showToast(`Rekaman audio (${recSec} dtk) siap diunggah!`, 'success');
+            };
+            reader.readAsDataURL(blob);
+          };
+          mediaRec.start();
+          btnRecAudio.textContent = '⏹ Hentikan Rekaman';
+          btnRecAudio.className = 'min-h-[38px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold transition';
+          recTimer = setInterval(() => {
+            recSec++;
+            if (statusEl) statusEl.textContent = `🔴 Merekam suara... ${recSec} / 60 detik (minimal 30 detik disarankan)`;
+            if (recSec >= 60 && mediaRec && mediaRec.state === 'recording') mediaRec.stop();
+          }, 1000);
+        } catch (err) {
+          showToast('Mikrofon tidak dapat diakses (' + (err.message || 'izin ditolak') + '). Gunakan unggah foto tulisan tangan.', 'warning');
         }
       });
     }
@@ -3407,7 +3611,8 @@
   }
 
   function openQuickVerifyModal(moduleId, verifyPrompt) {
-    let secLeft = 30;
+    const qvDur = Math.max(15, Math.min(180, Number(state.info.quickVerifySec || 45)));
+    let secLeft = qvDur;
     let submitted = false;
     integrityTracker.reset(`quickverify:${moduleId}:${Date.now()}`);
 
@@ -3416,18 +3621,18 @@
         <div class="flex items-start justify-between gap-2 border-b pb-3">
           <div>
             <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[10px]">
-              🛡️ VERIFIKASI PEMAHAMAN KILAT (ANTI-KAMERA / GOOGLE LENS)
+              🛡️ VERIFIKASI PEMAHAMAN KILAT (ANTI-KAMERA / CANVAS TERPROTEKSI)
             </span>
-            <h3 class="text-lg font-extrabold text-slate-900 mt-1">Konfirmasi Pemahaman Singkat (30 Detik)</h3>
+            <h3 class="text-lg font-extrabold text-slate-900 mt-1">Konfirmasi Pemahaman Singkat (${qvDur} Detik)</h3>
           </div>
-          <div id="qvTimerBadge" class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 font-extrabold text-sm shrink-0">⏱ 30 dtk</div>
+          <div id="qvTimerBadge" class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 font-extrabold text-sm shrink-0">⏱ ${qvDur} dtk</div>
         </div>
 
-        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-slate-800 leading-relaxed">
-          Tanpa melihat soal lagi, tuliskan <strong>1 kalimat singkat (min. 6 kata)</strong> dengan kata-kata Anda sendiri tentang inti atau hikmah dari topik <strong>"${esc(verifyPrompt.topic || verifyPrompt.moduleTitle)}"</strong> yang baru saja Anda kerjakan:
+        <div class="rounded-xl border border-emerald-200 overflow-hidden bg-slate-50">
+          <canvas id="qvPromptCanvas" class="w-full block"></canvas>
         </div>
 
-        <textarea id="inpQuickVerify" rows="3" placeholder="Ketik langsung 1 kalimat singkat pemahaman Anda (tanpa salin-tempel)..." class="w-full p-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600"></textarea>
+        <textarea id="inpQuickVerify" rows="3" placeholder="Ketik langsung 1 kalimat singkat pemahaman Anda (min. 6 kata, tanpa salin-tempel)..." class="w-full p-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600"></textarea>
 
         <div class="flex items-center justify-between pt-1">
           <button type="button" id="btnSkipQuickVerify" class="text-xs font-bold text-slate-400 hover:text-rose-600">Lewati (Tercatat Gagal Verifikasi)</button>
@@ -3438,12 +3643,33 @@
       </form>
     `);
 
+    const qvCan = document.getElementById('qvPromptCanvas');
+    if (qvCan) {
+      const qvText = `Tanpa melihat soal lagi, tuliskan 1 kalimat singkat (min. 6 kata) dengan kata-kata Anda sendiri tentang inti atau hikmah dari topik "${verifyPrompt.topic || verifyPrompt.moduleTitle}" yang baru saja Anda kerjakan.`;
+      const wm = `${(state.user && state.user.nama) || 'SISWA'} • ${(state.user && state.user.kelas) || ''} • MAN 1 MUBA`;
+      renderAntiOcrCanvas(qvCan, qvText, wm);
+    }
+
     const inp = document.getElementById('inpQuickVerify');
     if (inp) {
       inp.focus();
+      integrityTracker.lastLen = 0;
+      integrityTracker.lastInputAt = Date.now();
       inp.addEventListener('keydown', (e) => {
-        if (e.isTrusted) integrityTracker.keystrokes++;
-        else integrityTracker.untrustedEvents++;
+        if (e.isTrusted) {
+          integrityTracker.keystrokes++;
+          if (e.key === 'Backspace' || e.key === 'Delete') integrityTracker.backspaceCount++;
+        } else {
+          integrityTracker.untrustedEvents++;
+        }
+      });
+      inp.addEventListener('input', (e) => {
+        if (!e.isTrusted) integrityTracker.untrustedEvents++;
+        const now = Date.now();
+        const delta = inp.value.length - integrityTracker.lastLen;
+        if (delta > 30 && (now - integrityTracker.lastInputAt) < 1000) integrityTracker.burstPasteCount++;
+        integrityTracker.lastLen = inp.value.length;
+        integrityTracker.lastInputAt = now;
       });
       inp.addEventListener('paste', (e) => {
         integrityTracker.pasteAttempts++;
@@ -3511,6 +3737,8 @@
       { key: 'examgen', icon: '🗂️', label: 'Generator Soal & Kisi-Kisi', badge: 'DOC' },
       { key: 'analisis', icon: '📈', label: 'Analisis & Remedial Excel', badge: 'XLSX', accent: true },
       { key: 'grades', icon: '📊', label: 'Rekap Nilai Modul', badge: String(state.tProgress.length) },
+      { key: 'remedial', icon: '🩹', label: 'Remedial & Pengayaan', badge: 'AI' },
+      { key: 'rapor', icon: '🎓', label: 'Perkiraan Nilai Rapor', badge: 'RAPOR' },
       { key: 'settings', icon: '⚙️', label: 'Pengelola & AI', badge: '' }
     ];
     const activeNav = navItems.find((n) => n.key === state.tTab) || navItems[0];
@@ -3647,6 +3875,10 @@
             ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, settings: state.tSettings, info: state.info }) : '')
             : state.tTab === 'grades'
             ? renderTeacherGradesTab()
+            : state.tTab === 'remedial'
+            ? (window.StudentOutcomes ? window.StudentOutcomes.renderTeacherRemedialTab({ students: state.tStudents, progress: state.tProgress }) : '')
+            : state.tTab === 'rapor'
+            ? (window.StudentOutcomes ? window.StudentOutcomes.renderTeacherRaporTab({ students: state.tStudents, progress: state.tProgress }) : '')
             : renderTeacherSettingsTab()
         }
       </div>
@@ -4271,7 +4503,7 @@
           </form>
         </div>
 
-        <!-- Filter Modul -->
+        <!-- Filter Modul & Tombol Edit Massal (Bulk) -->
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap gap-2">
             <select id="tModSemSelect" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
@@ -4283,6 +4515,9 @@
               ${state.courses.map((c) => `<option value="${esc(c.id)}" ${state.tModFilterCourse === c.id ? 'selected' : ''}>${esc(c.title)} (${c.semesterId})</option>`).join('')}
             </select>
           </div>
+          <button type="button" id="btnBulkEditModules" class="min-h-[38px] px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shadow-sm transition">
+            ⚡ Edit Massal (Bulk) Bobot, Tugas &amp; Akses (${filteredMods.length} Modul)
+          </button>
         </div>
 
         <!-- Daftar Modul -->
@@ -4339,8 +4574,58 @@
   // TAB 5: REKAP NILAI RUBRIK, TES 30 SOAL & BERKAS DRIVE
   function renderTeacherGradesTab() {
     const list = state.tProgress.filter((p) => state.tGradeFilterCourse === 'all' || p.courseId === state.tGradeFilterCourse);
+    const pendingList = list.filter((p) => p.integrity && p.integrity.pendingReview && !p.integrity.teacherApproved);
 
     return `
+      <div class="space-y-5">
+        ${
+          pendingList.length > 0
+            ? `
+            <div class="bg-rose-50/90 rounded-2xl border-2 border-rose-300 p-5 shadow-sm space-y-3 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rose-200 pb-2.5">
+                <div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-rose-700 text-white font-extrabold text-[10px]">🚨 GERBANG VERIFIKASI GURU (PENDING REVIEW)</span>
+                  <h4 class="text-sm font-extrabold text-rose-950 mt-1">${pendingList.length} Modul Siswa Terkunci Menunggu Verifikasi Integritas</h4>
+                </div>
+                <span class="text-[11px] font-bold text-rose-800">Modul berikutnya otomatis terkunci hingga Anda menyetujui atau meresetnya.</span>
+              </div>
+              <div class="space-y-2.5">
+                ${pendingList
+                  .map((p) => {
+                    const ig = p.integrity || {};
+                    const mod = state.modules.find((m) => m.id === p.moduleId);
+                    return `
+                      <div class="p-3.5 rounded-xl bg-white border border-rose-200 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <strong class="text-slate-900">${esc(p.studentName)}</strong> <span class="text-slate-500">(${esc(p.studentClass)})</span> • <span class="font-bold text-emerald-800">${esc(mod ? mod.title : p.moduleId)}</span>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="px-2 py-0.5 rounded bg-slate-100 font-bold">Nilai Hasil: ${ig.reportedScore ?? p.totalScore ?? '-'}</span>
+                            <span class="px-2 py-0.5 rounded bg-rose-700 text-white font-extrabold">Nilai Asli: ${ig.authenticScore ?? '-'} (-${ig.penalty || 0})</span>
+                          </div>
+                        </div>
+                        <ul class="list-disc pl-5 text-[11px] text-rose-900 space-y-0.5">
+                          ${(ig.flags || []).map((f) => `<li><strong>[${esc(f.stage)}]</strong> ${esc(f.message)}</li>`).join('')}
+                        </ul>
+                        <div class="flex flex-wrap justify-end gap-2 pt-1">
+                          <button type="button" data-ig-reset="${esc(p.id)}" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 font-extrabold transition">
+                            ↺ Reset Tahapan Modul
+                          </button>
+                          <button type="button" data-ig-approve="${esc(p.id)}" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-xs transition">
+                            ✓ Setujui &amp; Buka Modul Berikutnya
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `
+            : ''
+        }
+
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2">
@@ -4424,6 +4709,7 @@
         `
         }
       </div>
+      </div>
     `;
   }
 
@@ -4481,6 +4767,19 @@
                 <option value="true" ${String(s.blockPaste) !== 'false' ? 'selected' : ''}>Aktif (Wajib Ketik Mandiri)</option>
                 <option value="false" ${String(s.blockPaste) === 'false' ? 'selected' : ''}>Nonaktif</option>
               </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Durasi Verifikasi Kilat 6 Kata (Detik)</label>
+              <input type="number" name="quickVerifySec" min="15" max="180" value="${Number(s.quickVerifySec || 45)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
+              <p class="text-[10.5px] text-slate-500 mt-0.5">Waktu konfirmasi pemahaman pasca-tes akhir (15–180 detik).</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Durasi Min. Baca Materi (Detik)</label>
+              <input type="number" name="materialMinSec" min="0" max="300" value="${Number(s.materialMinSec ?? 60)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold" />
+              <p class="text-[10.5px] text-slate-500 mt-0.5">Time-gating tombol lanjut tahap Materi (0 = nonaktif).</p>
             </div>
           </div>
 
@@ -4565,6 +4864,12 @@
         showToast,
         render
       });
+    }
+    if (state.tTab === 'remedial' && window.StudentOutcomes) {
+      window.StudentOutcomes.bindTeacherRemedialEvents({ students: state.tStudents, progress: state.tProgress, showToast, render });
+    }
+    if (state.tTab === 'rapor' && window.StudentOutcomes) {
+      window.StudentOutcomes.bindTeacherRaporEvents({ students: state.tStudents, progress: state.tProgress, showToast, render });
     }
     if (state.tTab === 'analisis' && window.AnalisisReport) {
       window.AnalisisReport.bindEvents({
@@ -5001,6 +5306,109 @@
     });
 
     // Tab 6: Settings
+    const btnBulkMods = document.getElementById('btnBulkEditModules');
+    if (btnBulkMods) {
+      btnBulkMods.addEventListener('click', () => {
+        const filteredMods = state.modules.filter((m) => {
+          const course = state.courses.find((c) => c.id === m.courseId);
+          if (state.tModFilterSem !== 'all' && course && course.semesterId !== state.tModFilterSem) return false;
+          if (state.tModFilterCourse !== 'all' && m.courseId !== state.tModFilterCourse) return false;
+          return true;
+        });
+        openModal(`
+          <form id="formBulkModulesModal" class="p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center border-b pb-3">
+              <div>
+                <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[10px]">⚡ EDIT MASSAL (BULK)</span>
+                <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Ubah Bobot, Tugas &amp; Akses Banyak Modul Sekaligus</h3>
+              </div>
+              <button type="button" id="btnClsBulkMod" class="font-bold text-slate-400 text-base">✕</button>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="font-bold text-slate-700">Pilih Modul Target (${filteredMods.length} tersedia):</span>
+                <button type="button" id="btnToggleAllBulkMods" class="text-indigo-700 font-bold hover:underline">Pilih Semua / Batal</button>
+              </div>
+              <div class="max-h-40 overflow-y-auto p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                ${filteredMods.map((m) => `<label class="inline-flex items-center gap-1.5 p-1.5 rounded-lg bg-white border text-[11px] font-bold cursor-pointer"><input type="checkbox" name="bulkModId" value="${esc(m.id)}" checked class="rounded text-indigo-700" /> <span class="truncate">${esc(m.courseId)} • ${esc(m.title)}</span></label>`).join('')}
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+              <div><label class="block font-bold mb-1">Bobot Refleksi (%)</label><input type="number" name="wRef" min="0" max="100" value="15" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" /></div>
+              <div><label class="block font-bold mb-1">Bobot Mandiri (%)</label><input type="number" name="wInd" min="0" max="100" value="25" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" /></div>
+              <div><label class="block font-bold mb-1">Bobot Proyek (%)</label><input type="number" name="wProj" min="0" max="100" value="20" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" /></div>
+              <div><label class="block font-bold mb-1">Bobot Tes Akhir (%)</label><input type="number" name="wTest" min="0" max="100" value="40" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" /></div>
+            </div>
+            <div class="flex flex-wrap gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200 font-bold">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="enRef" checked /> Aktifkan Refleksi</label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="enInd" checked /> Aktifkan Tugas Mandiri</label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="enProj" checked /> Aktifkan Proyek</label>
+            </div>
+            <div class="grid grid-cols-3 gap-2.5">
+              <div><label class="block font-bold mb-1">KKM Modul</label><input type="number" name="kkm" min="0" max="100" value="75" class="w-full px-2.5 py-1.5 rounded-lg border font-extrabold text-center" /></div>
+              <div><label class="block font-bold mb-1">Min. Kata Tugas</label><input type="number" name="minWords" min="5" max="300" value="20" class="w-full px-2.5 py-1.5 rounded-lg border font-extrabold text-center" /></div>
+              <div><label class="block font-bold mb-1">Akses Modul</label><select name="published" class="w-full px-2.5 py-1.5 rounded-lg border font-bold"><option value="">Biarkan Seperti Semula</option><option value="true">Buka / Publikasikan Semua</option><option value="false">Kunci / Sembunyikan Semua</option></select></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t">
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold shadow-sm">✓ Terapkan ke Semua Modul Terpilih</button>
+            </div>
+          </form>
+        `);
+        document.getElementById('btnClsBulkMod')?.addEventListener('click', closeModal);
+        document.getElementById('btnToggleAllBulkMods')?.addEventListener('click', () => {
+          const boxes = Array.from(document.querySelectorAll('input[name="bulkModId"]'));
+          const allChecked = boxes.every((c) => c.checked);
+          boxes.forEach((c) => { c.checked = !allChecked; });
+        });
+        document.getElementById('formBulkModulesModal')?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const moduleIds = Array.from(ev.target.querySelectorAll('input[name="bulkModId"]:checked')).map((c) => c.value);
+          if (!moduleIds.length) return showToast('Pilih minimal 1 modul.', 'warning');
+          setLoader(true, 'Memperbarui Modul Massal...', `Menerapkan bobot & akses ke ${moduleIds.length} modul.`);
+          const res = await window.LmsApi.callApi('t_bulkUpdateModules', {
+            moduleIds,
+            weights: { reflection: Number(fd.get('wRef') || 0), independent: Number(fd.get('wInd') || 0), project: Number(fd.get('wProj') || 0), test: Number(fd.get('wTest') || 40) },
+            enableReflection: Boolean(fd.get('enRef')),
+            enableIndependent: Boolean(fd.get('enInd')),
+            enableProject: Boolean(fd.get('enProj')),
+            kkm: fd.get('kkm'),
+            minWords: fd.get('minWords'),
+            published: fd.get('published')
+          });
+          setLoader(false);
+          if (!res || !res.ok) return showToast((res && res.error) || 'Gagal memperbarui massal.', 'error');
+          closeModal();
+          await loadTeacherAll();
+          showToast(`${res.updated} modul berhasil diperbarui sekaligus!`, 'success');
+          render();
+        });
+      });
+    }
+
+    document.querySelectorAll('[data-ig-approve]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const pid = b.getAttribute('data-ig-approve');
+        const res = await window.LmsApi.callApi('t_reviewIntegrity', { progressId: pid, decision: 'approve', forceUnlock: true, note: 'Disetujui & dibuka oleh Guru melalui Gerbang Verifikasi' });
+        if (!res || !res.ok) return showToast((res && res.error) || 'Gagal menyetujui.', 'error');
+        await loadTeacherAll();
+        showToast('Status Pending Review disetujui & modul berikutnya terbuka!', 'success');
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-ig-reset]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const pid = b.getAttribute('data-ig-reset');
+        if (!confirm('Reset seluruh tahapan modul ini agar siswa mengulang pengerjaan dengan jujur?')) return;
+        const res = await window.LmsApi.callApi('t_reviewIntegrity', { progressId: pid, decision: 'reset', note: 'Tahapan modul direset oleh Guru untuk pengerjaan ulang secara jujur.' });
+        if (!res || !res.ok) return showToast((res && res.error) || 'Gagal mereset modul.', 'error');
+        await loadTeacherAll();
+        showToast('Tahapan modul siswa berhasil direset!', 'info');
+        render();
+      });
+    });
+
     const btnCloudSet = document.getElementById('btnOpenCloudFromSettings');
     if (btnCloudSet) btnCloudSet.addEventListener('click', openCloudModal);
 
@@ -5015,6 +5423,8 @@
             teacherContact: fd.get('teacherContact'),
             registrationCode: fd.get('registrationCode'),
             blockPaste: fd.get('blockPaste'),
+            quickVerifySec: fd.get('quickVerifySec'),
+            materialMinSec: fd.get('materialMinSec'),
             geminiApiKey: fd.get('geminiApiKey')
           }
         });

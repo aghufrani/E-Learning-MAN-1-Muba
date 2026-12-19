@@ -915,10 +915,19 @@
   }
 
   /* ===================== 5. GENERATOR LEMBAR SOAL ACAK TANPA NOMOR URUT ===================== */
+  const PAPER_SIZES = {
+    A4: { label: 'A4 (210 × 297 mm)', cssSize: '210mm 297mm', wrapW: '192mm' },
+    F4: { label: 'F4 / Folio (215 × 330 mm)', cssSize: '215mm 330mm', wrapW: '197mm' },
+    Legal: { label: 'Legal (216 × 356 mm)', cssSize: '216mm 356mm', wrapW: '198mm' },
+    Letter: { label: 'Letter (216 × 279 mm)', cssSize: '216mm 279mm', wrapW: '198mm' }
+  };
+
   function openPrintQuestionsWindow(exam, opts = {}) {
     const perSheet = clamp(Number(opts.perSheet || (exam.config && exam.config.questionsPerSheet) || 6), 3, 15);
     const twoCol = opts.twoColumn !== false;
     const includeGuide = opts.includeGuide !== false;
+    const paperKey = PAPER_SIZES[opts.paperSize] ? opts.paperSize : 'A4';
+    const paper = PAPER_SIZES[paperKey];
     const qs = shuffle(exam.questions || []);
     const penyusun = norm((exam.config && exam.config.author) || 'Guru Mapel PAI MAN 1 Musi Banyuasin');
     const kelasStr = (exam.classes && exam.classes.length) ? exam.classes.join(', ') : 'Semua Kelas';
@@ -968,7 +977,7 @@
                   <div class="soal-text">${esc(q.text)}</div>
                   ${
                     q.qType !== 'isian'
-                      ? `<div class="opts">${(q.options || []).map((o) => `<div><strong>${esc(o.id)}.</strong> ${esc(o.text)}</div>`).join('')}</div>`
+                      ? `<div class="opts">${(q.options || []).map((o) => `<div class="opt-row"><span class="opt-key">${esc(o.id)}.</span><span>${esc(o.text)}</span></div>`).join('')}</div>`
                       : `<div class="isian-hint"><em>(Tulis kode <strong>${esc(q.code)}</strong> dan jawaban singkat Anda di kotak Isian Singkat LJK)</em></div>`
                   }
                 </div>
@@ -984,16 +993,18 @@
     const w = window.open('', '_blank');
     if (!w) throw new Error('Pop-up diblokir browser. Izinkan pop-up untuk mencetak Lembar Soal.');
     w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"/><title>Lembar Soal Acak — ${esc(exam.title)}</title>
+      <style id="dynPageStyle">@page { size: ${paper.cssSize}; margin: 9mm; }</style>
       <style>
-        @page { size: A4 portrait; margin: 10mm; }
         * { box-sizing: border-box; }
         body { font-family: "Times New Roman", Georgia, serif; margin: 0; color: #0f172a; background: #e2e8f0; font-size: 11pt; }
-        .toolbar { font-family: Arial, sans-serif; padding: 10px 16px; background: #064e3b; color: #fff; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+        .toolbar { font-family: Arial, sans-serif; padding: 10px 16px; background: #064e3b; color: #fff; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; position: sticky; top: 0; z-index: 10; }
+        .toolbar-actions { display: flex; align-items: center; gap: 8px; }
+        .toolbar select { background: #ecfdf5; color: #064e3b; border: 1px solid #a7f3d0; padding: 6px 10px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; }
         .toolbar button { background: #fff; color: #064e3b; border: none; padding: 7px 14px; border-radius: 8px; font-weight: 800; cursor: pointer; }
-        .wrap { max-width: 196mm; margin: 10px auto; background: #fff; padding: 10mm; }
+        .wrap { max-width: ${paper.wrapW}; margin: 12px auto; background: #fff; padding: 9mm; box-shadow: 0 4px 20px rgba(15,23,42,.12); }
         .kop { text-align: center; border-bottom: 3px double #000; padding-bottom: 6px; margin-bottom: 8px; }
         .meta-tbl { width: 100%; border-collapse: collapse; font-size: 10pt; margin-bottom: 8px; }
-        .meta-tbl td { padding: 2px 4px; }
+        .meta-tbl td { padding: 2px 4px; vertical-align: top; }
         .petunjuk { font-size: 9.5pt; background: #f8fafc; border: 1px solid #94a3b8; padding: 6px 8px; border-radius: 4px; margin-bottom: 12px; line-height: 1.45; }
         .soal-sheet { border: 1.5px dashed #64748b; padding: 8px 10px; margin-bottom: 12px; page-break-inside: avoid; }
         .sheet-hdr { font-family: Arial, sans-serif; font-size: 9pt; display: flex; justify-content: space-between; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-bottom: 8px; color: #334155; }
@@ -1004,14 +1015,24 @@
         .type-pill { font-size: 7.5pt; font-weight: 800; padding: 1px 5px; border-radius: 3px; border: 1px solid #94a3b8; }
         .type-pill.pgk { background: #f3e8ff; color: #6b21a8; border-color: #c084fc; }
         .type-pill.isian { background: #fef3c7; color: #92400e; border-color: #fbbf24; }
-        .soal-text { font-size: 10.5pt; line-height: 1.38; margin-bottom: 4px; }
-        .opts { font-size: 10pt; padding-left: 8px; line-height: 1.35; }
+        .soal-text { font-size: 10.5pt; line-height: 1.4; margin-bottom: 4px; text-align: justify; }
+        .opts { font-size: 10pt; padding-left: 4px; line-height: 1.36; }
+        .opt-row { display: flex; gap: 5px; align-items: flex-start; margin-bottom: 1px; }
+        .opt-key { font-weight: 700; min-width: 18px; }
         .isian-hint { font-size: 9pt; color: #475569; margin-top: 3px; }
-        @media print { body { background: #fff; } .toolbar { display: none; } .wrap { margin: 0; padding: 0; max-width: none; } }
+        @media print { body { background: #fff; } .toolbar { display: none; } .wrap { margin: 0; padding: 0; max-width: none; box-shadow: none; } }
       </style></head><body>
       <div class="toolbar">
-        <div><strong>Lembar Soal Acak (Tanpa Nomor Urut) — ${esc(exam.title)}</strong> (${chunks.length} Kartu Soal Hemat Kertas)</div>
-        <button onclick="window.print()">🖨 Cetak / Simpan PDF</button>
+        <div><strong>Lembar Soal Acak (Tanpa Nomor Urut) — ${esc(exam.title)}</strong> • ${chunks.length} Kartu • Kertas: <span id="lblPaper">${esc(paper.label)}</span></div>
+        <div class="toolbar-actions">
+          <select id="selPaperQuick" onchange="(function(v){var m={A4:['210mm 297mm','192mm','A4 (210 × 297 mm)'],F4:['215mm 330mm','197mm','F4 / Folio (215 × 330 mm)'],Legal:['216mm 356mm','198mm','Legal (216 × 356 mm)'],Letter:['216mm 279mm','198mm','Letter (216 × 279 mm)']};var c=m[v]||m.A4;document.getElementById('dynPageStyle').textContent='@page { size: '+c[0]+'; margin: 9mm; }';document.querySelector('.wrap').style.maxWidth=c[1];document.getElementById('lblPaper').textContent=c[2];})(this.value)">
+            <option value="A4" ${paperKey === 'A4' ? 'selected' : ''}>Kertas A4</option>
+            <option value="F4" ${paperKey === 'F4' ? 'selected' : ''}>Kertas F4 / Folio</option>
+            <option value="Legal" ${paperKey === 'Legal' ? 'selected' : ''}>Kertas Legal</option>
+            <option value="Letter" ${paperKey === 'Letter' ? 'selected' : ''}>Kertas Letter</option>
+          </select>
+          <button onclick="window.print()">🖨 Cetak / Simpan PDF</button>
+        </div>
       </div>
       <div class="wrap">${guideHtml}${cardsHtml}</div>
       </body></html>`);
@@ -1377,10 +1398,10 @@
     const maxTotal = maxPg + maxPgk + maxIsian;
 
     const rawTotal = maxTotal > 0 ? ((pgEarned + pgkEarned + isianEarned) / maxTotal) * 100 : 0;
-    const totalScore = clamp(Math.round(rawTotal + bonusPoints), 0, 100);
-    const pgScore = maxPg > 0 ? clamp(Math.round((pgEarned / maxPg) * 100), 0, 100) : 0;
-    const pgkScore = maxPgk > 0 ? clamp(Math.round((pgkEarned / maxPgk) * 100), 0, 100) : 0;
-    const isianScore = maxIsian > 0 ? clamp(Math.round((isianEarned / maxIsian) * 100), 0, 100) : 0;
+    const totalScore = clamp(Math.round(rawTotal + bonusPoints), 0, 98);
+    const pgScore = maxPg > 0 ? clamp(Math.round((pgEarned / maxPg) * 100), 0, 98) : 0;
+    const pgkScore = maxPgk > 0 ? clamp(Math.round((pgkEarned / maxPgk) * 100), 0, 98) : 0;
+    const isianScore = maxIsian > 0 ? clamp(Math.round((isianEarned / maxIsian) * 100), 0, 98) : 0;
 
     return {
       totalScore,

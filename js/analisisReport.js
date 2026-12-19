@@ -42,12 +42,27 @@
     try { localStorage.setItem(META_STORAGE_KEY, JSON.stringify(meta)); } catch (e) {}
   }
 
+  const MANUAL_SCORES_KEY = 'lms_ar_manual_scores_v1';
+  function loadManualScores() {
+    try {
+      const raw = localStorage.getItem(MANUAL_SCORES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) { return {}; }
+  }
+  function saveManualScores(map) {
+    try { localStorage.setItem(MANUAL_SCORES_KEY, JSON.stringify(map || {})); } catch (e) {}
+  }
+
   const arState = {
     loaded: false,
     omrExams: [],
     omrScans: [],
     omrClasses: null,
-    sourceType: 'omr', // 'omr' | 'lms_course'
+    remedialSubs: [],
+    sourceType: 'omr', // 'omr' | 'lms_course' | 'manual'
+    manualQuestionCount: 30,
+    manualScores: loadManualScores(), // key `${kelas}|${stuIdOrName}` -> number (0..100)
+    dataMode: 'real', // 'real' (Data Asli kenyataan + remedial online) | 'laporan' (Data Laporan administrasi KKTP)
     selectedExamId: '',
     selectedCourseId: '',
     selectedClasses: ['XII.A'],
@@ -90,7 +105,13 @@
 
   async function ensureOmrDataLoaded(force) {
     if (arState.loaded && !force) return;
-    const res = await window.LmsApi.callApi('t_omrList', {});
+    const [res, remRes] = await Promise.all([
+      window.LmsApi.callApi('t_omrList', {}),
+      window.LmsApi.callApi('t_remedialList', {}).catch(() => null)
+    ]);
+    if (remRes && remRes.ok && Array.isArray(remRes.submissions)) {
+      arState.remedialSubs = remRes.submissions;
+    }
     if (res && res.ok) {
       arState.omrExams = res.exams || [];
       arState.omrScans = res.scans || [];
@@ -155,6 +176,42 @@
     saveMeta(arState.meta);
   }
 
+  function distributeManualScoreToItems(targetScore, items, seedStr) {
+    const score = clamp(Number(targetScore || 0), 0, 100);
+    const out = items.map(() => 0);
+    if (score <= 0 || !items.length) return out;
+    if (score >= 100) return items.map((it) => it.maxScore);
+    const order = items.map((it, idx) => ({
+      idx,
+      maxScore: it.maxScore,
+      rank: deterministicRange(`${seedStr}:q:${idx}`, 1, 10000)
+    })).sort((a, b) => a.rank - b.rank);
+
+    let rem = score;
+    for (let i = 0; i < order.length && rem > 0.01; i++) {
+      const o = order[i];
+      if (rem >= o.maxScore - 0.01) {
+        out[o.idx] = o.maxScore;
+        rem = Math.round((rem - o.maxScore) * 100) / 100;
+      } else if (i === order.length - 1 || rem < 2.5) {
+        out[o.idx] = Math.round(clamp(rem, 0, o.maxScore) * 100) / 100;
+        rem = 0;
+      }
+    }
+    if (rem > 0.01) {
+      for (let i = 0; i < order.length && rem > 0.01; i++) {
+        const o = order[i];
+        const room = Math.round((o.maxScore - out[o.idx]) * 100) / 100;
+        if (room > 0.01) {
+          const add = Math.min(room, rem);
+          out[o.idx] = Math.round((out[o.idx] + add) * 100) / 100;
+          rem = Math.round((rem - add) * 100) / 100;
+        }
+      }
+    }
+    return out;
+  }
+
   /* ===================== PENYUSUN DATA ANALISIS PER KELAS / GABUNGAN ===================== */
   function buildDatasetForClasses(host, classesList, combinedLabel) {
     const meta = arState.meta;
@@ -208,6 +265,19 @@
           rawMax: 100,
           maxScore: idx === cMods.length - 1 ? Math.round((100 - eachMax * (cMods.length - 1)) * 100) / 100 : eachMax
         }));
+      }
+    } else if (arState.sourceType === 'manual') {
+      const cnt = clamp(Number(arState.manualQuestionCount || 30), 5, 50);
+      if (cnt === 30) {
+        for (let i = 1; i <= 30; i++) {
+          items.push({ no: i, id: `M${i}`, code: `M${i}`, qType: i <= 20 ? 'pg' : 'pgk', label: `${i}`, rawMax: i <= 20 ? 2.5 : 5, maxScore: i <= 20 ? 2.5 : 5 });
+        }
+      } else {
+        const each = Math.round((100 / cnt) * 100) / 100;
+        for (let i = 1; i <= cnt; i++) {
+          const ms = i === cnt ? Math.round((100 - each * (cnt - 1)) * 100) / 100 : each;
+          items.push({ no: i, id: `M${i}`, code: `M${i}`, qType: 'pg', label: `${i}`, rawMax: ms, maxScore: ms });
+        }
       }
     }
 
@@ -296,6 +366,16 @@
             }
           }
         }
+      } else if (arState.sourceType === 'manual') {
+        const stuNameTmp = (stu && stu.nama) || `Siswa #${rollIdxInClass}`;
+        const stuIdTmp = (stu && stu.id) || '';
+        const mKey = `${kelasName}|${stuIdTmp || stuNameTmp}`;
+        const rawManual = arState.manualScores[mKey];
+        if (rawManual !== undefined && rawManual !== '' && rawManual !== null && !isNaN(Number(rawManual))) {
+          hasAttempt = true;
+          const dist = distributeManualScoreToItems(Number(rawManual), items, mKey);
+          for (let i = 0; i < items.length; i++) itemScores[i] = dist[i];
+        }
       } else {
         // Sumber Nilai Modul LMS
         const stuId = stu && stu.id;
@@ -310,30 +390,95 @@
       }
 
       const rawTotal = itemScores.reduce((a, b) => a + b, 0);
-      const totalScore = (scan && scan.totalScore !== undefined && arState.sourceType === 'omr' && Math.abs(rawTotal - Number(scan.totalScore)) <= 2)
+      const totalScore = clamp((scan && scan.totalScore !== undefined && arState.sourceType === 'omr' && Math.abs(rawTotal - Number(scan.totalScore)) <= 2)
         ? Math.round(Number(scan.totalScore))
-        : Math.round(rawTotal);
+        : Math.round(rawTotal), 0, 98);
 
       const stuName = (stu && stu.nama) || (scan && scan.studentName) || `Siswa #${rollIdxInClass}`;
-      const stuKey = `${kelasName}|${(stu && stu.id) || stuName}`;
+      const stuIdVal = (stu && stu.id) || (scan && scan.siswaId) || '';
+      const stuKey = `${kelasName}|${stuIdVal || stuName}`;
       const ov = arState.customStudentOverrides[stuKey] || {};
       const isTuntas = totalScore >= kktp;
 
-      const remScoreDefault = meta.remedialScoreMode === 'kktp_flat'
-        ? kktp
-        : meta.remedialScoreMode === 'empty'
-        ? ''
-        : deterministicRange(stuKey + ':rem', Math.max(kktp, 75), 93);
+      // Cari pengajuan remedial / pengayaan online nyata siswa
+      const matchedRemSub = (arState.remedialSubs || []).find((sub) =>
+        sub.siswaId === stuIdVal &&
+        sub.mode === 'remedial' &&
+        (arState.sourceType !== 'omr' || !activeOmrExam || !sub.examId || sub.examId === activeOmrExam.id)
+      );
+      const matchedPengSub = (arState.remedialSubs || []).find((sub) =>
+        sub.siswaId === stuIdVal &&
+        sub.mode === 'pengayaan' &&
+        (arState.sourceType !== 'omr' || !activeOmrExam || !sub.examId || sub.examId === activeOmrExam.id)
+      );
 
-      const pengScoreDefault = meta.pengayaanScoreMode === 'keep_original'
-        ? totalScore
-        : meta.pengayaanScoreMode === 'empty'
-        ? ''
-        : deterministicRange(stuKey + ':peng', Math.max(kktp + 1, 76), 95);
+      let remScoreDefault = '';
+      let remActDefault = meta.kegiatanRemedial;
+      let pengScoreDefault = '';
+      let pengActDefault = meta.kegiatanPengayaan;
+
+      if (arState.dataMode === 'real') {
+        if (matchedRemSub) {
+          const stLbl = matchedRemSub.status === 'disetujui_guru' ? 'Disetujui Guru' : 'Dinilai AI';
+          const shortTask = norm(matchedRemSub.submissionText) ? ` — ${norm(matchedRemSub.submissionText).slice(0, 60)}` : '';
+          remScoreDefault = matchedRemSub.cappedScore ?? matchedRemSub.finalExamScore ?? '';
+          remActDefault = `${matchedRemSub.optionLabel || meta.kegiatanRemedial}${shortTask} (${stLbl})`;
+        } else {
+          remScoreDefault = '';
+          remActDefault = 'Belum Mengajukan Remedial Online';
+        }
+        if (matchedPengSub) {
+          const stLbl = matchedPengSub.status === 'disetujui_guru' ? 'Disetujui Guru' : 'Dinilai AI';
+          const shortTask = norm(matchedPengSub.submissionText) ? ` — ${norm(matchedPengSub.submissionText).slice(0, 60)}` : '';
+          pengScoreDefault = matchedPengSub.cappedScore ?? matchedPengSub.finalExamScore ?? totalScore;
+          pengActDefault = `${matchedPengSub.optionLabel || meta.kegiatanPengayaan}${shortTask} (${stLbl})`;
+        } else {
+          pengScoreDefault = isTuntas ? totalScore : '';
+          pengActDefault = 'Belum Mengajukan Pengayaan Online';
+        }
+      } else {
+        // Mode Data Laporan Administrasi: tetap mencatat data asli siswa yang benar-benar mengerjakan remedial/pengayaan
+        // dengan nilai yang adil dan lebih tinggi daripada siswa yang hanya mendapat penyesuaian administratif KKTP.
+        const adminRemBase = meta.remedialScoreMode === 'kktp_flat'
+          ? kktp
+          : meta.remedialScoreMode === 'empty'
+          ? ''
+          : deterministicRange(stuKey + ':rem', kktp, Math.min(82, kktp + 5));
+
+        const adminPengBase = meta.pengayaanScoreMode === 'keep_original'
+          ? totalScore
+          : meta.pengayaanScoreMode === 'empty'
+          ? ''
+          : deterministicRange(stuKey + ':peng', Math.max(kktp + 1, totalScore), Math.min(92, Math.max(kktp + 4, totalScore + 3)));
+
+        if (matchedRemSub) {
+          const stLbl = matchedRemSub.status === 'disetujui_guru' ? 'Disetujui Guru' : 'Dinilai AI';
+          const shortTask = norm(matchedRemSub.submissionText) ? ` — ${norm(matchedRemSub.submissionText).slice(0, 60)}` : '';
+          const realSc = Number(matchedRemSub.cappedScore ?? matchedRemSub.finalExamScore ?? kktp);
+          const fairFloor = adminRemBase !== '' ? Math.min(95, Number(adminRemBase) + 3) : kktp;
+          remScoreDefault = Math.max(realSc, fairFloor);
+          remActDefault = `${matchedRemSub.optionLabel || meta.kegiatanRemedial}${shortTask} (${stLbl})`;
+        } else {
+          remScoreDefault = adminRemBase;
+          remActDefault = meta.kegiatanRemedial;
+        }
+
+        if (matchedPengSub) {
+          const stLbl = matchedPengSub.status === 'disetujui_guru' ? 'Disetujui Guru' : 'Dinilai AI';
+          const shortTask = norm(matchedPengSub.submissionText) ? ` — ${norm(matchedPengSub.submissionText).slice(0, 60)}` : '';
+          const realSc = Number(matchedPengSub.cappedScore ?? matchedPengSub.finalExamScore ?? totalScore);
+          const fairFloor = adminPengBase !== '' ? Math.min(98, Number(adminPengBase) + 3) : Math.min(98, totalScore + 3);
+          pengScoreDefault = Math.max(realSc, fairFloor, totalScore);
+          pengActDefault = `${matchedPengSub.optionLabel || meta.kegiatanPengayaan}${shortTask} (${stLbl})`;
+        } else {
+          pengScoreDefault = adminPengBase;
+          pengActDefault = meta.kegiatanPengayaan;
+        }
+      }
 
       rows.push({
         stuKey,
-        siswaId: (stu && stu.id) || (scan && scan.siswaId) || '',
+        siswaId: stuIdVal,
         nama: stuName,
         kelas: kelasName,
         setLabel: targetClasses.length > 1 ? kelasName : ((scan && scan.setCode) || ''),
@@ -343,10 +488,10 @@
         dayaSerapPct: Math.round(totalScore),
         tuntas: isTuntas,
         keterangan: isTuntas ? 'Tuntas' : 'Remedial',
-        remedialAct: ov.remedialAct !== undefined ? ov.remedialAct : meta.kegiatanRemedial,
-        remedialScore: ov.remedialScore !== undefined ? ov.remedialScore : remScoreDefault,
-        pengayaanAct: ov.pengayaanAct !== undefined ? ov.pengayaanAct : meta.kegiatanPengayaan,
-        pengayaanScore: ov.pengayaanScore !== undefined ? ov.pengayaanScore : pengScoreDefault
+        remedialAct: ov.remedialAct !== undefined ? ov.remedialAct : remActDefault,
+        remedialScore: ov.remedialScore !== undefined ? (ov.remedialScore === '' ? '' : Math.min(98, Number(ov.remedialScore))) : (remScoreDefault === '' ? '' : Math.min(98, Number(remScoreDefault))),
+        pengayaanAct: ov.pengayaanAct !== undefined ? ov.pengayaanAct : pengActDefault,
+        pengayaanScore: ov.pengayaanScore !== undefined ? (ov.pengayaanScore === '' ? '' : Math.min(98, Number(ov.pengayaanScore))) : (pengScoreDefault === '' ? '' : Math.min(98, Number(pengScoreDefault)))
       });
     };
 
@@ -369,7 +514,7 @@
           (norm(sc.studentName).toUpperCase() === norm(stu.nama).toUpperCase())
         ) || null;
 
-        if (matchedScan || meta.includeUnscannedRoster || arState.sourceType === 'lms_course') {
+        if (matchedScan || meta.includeUnscannedRoster || arState.sourceType === 'lms_course' || arState.sourceType === 'manual') {
           buildRowFromStudentAndScan(stu, matchedScan, kls, idx + 1);
         }
       });
@@ -971,6 +1116,7 @@
                   <select id="arSourceType" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold">
                     <option value="omr" ${arState.sourceType === 'omr' ? 'selected' : ''}>📝 Hasil Ulangan Harian OMR (${arState.omrExams.length} paket)</option>
                     <option value="lms_course" ${arState.sourceType === 'lms_course' ? 'selected' : ''}>📚 Nilai Modul / Tes Akhir LMS</option>
+                    <option value="manual" ${arState.sourceType === 'manual' ? 'selected' : ''}>✍️ Input Nilai Akhir Manual (Analisis Otomatis)</option>
                   </select>
                 </div>
                 <div>
@@ -984,6 +1130,9 @@
                                : '<option value="">(Belum ada paket — menggunakan template 30 soal)</option>'
                            }
                          </select>`
+                      : arState.sourceType === 'manual'
+                      ? `<label class="block font-bold text-emerald-800 mb-1">Jumlah Butir Soal Analisis</label>
+                         <input type="number" id="arManualQCount" min="5" max="50" value="${arState.manualQuestionCount}" class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50/40 font-extrabold text-center" />`
                       : `<label class="block font-bold text-slate-700 mb-1">Pilih Mata Pelajaran &amp; Kelas LMS</label>
                          <select id="arSelectCourse" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold">
                            ${(host.courses || []).map((c) => `<option value="${esc(c.id)}" ${arState.selectedCourseId === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
@@ -1010,6 +1159,20 @@
                     })
                     .join('')}
                 </div>
+              </div>
+
+              <!-- Mode Sumber Data: Data Asli vs Data Laporan -->
+              <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                <label class="block font-extrabold text-amber-950">Mode Data Nilai Remedial &amp; Pengayaan:</label>
+                <select id="arDataMode" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-extrabold text-slate-900">
+                  <option value="real" ${arState.dataMode === 'real' ? 'selected' : ''}>📊 Data Asli (Nilai Nyata Scan + Pengajuan Remedial/Pengayaan Online)</option>
+                  <option value="laporan" ${arState.dataMode === 'laporan' ? 'selected' : ''}>📋 Data Laporan Administrasi (Penyesuaian KKTP / Otomatis untuk Arsip)</option>
+                </select>
+                <p class="text-[11px] text-amber-900">
+                  ${arState.dataMode === 'real'
+                    ? 'Menampilkan nilai aktual siswa apa adanya beserta hasil tugas remedial/pengayaan online yang benar-benar dikumpulkan siswa.'
+                    : 'Menyesuaikan kolom nilai remedial/pengayaan sesuai kebijakan KKTP untuk kebutuhan dokumen laporan administrasi.'}
+                </p>
               </div>
 
               <!-- Pilihan Output 1 File vs Beberapa File Excel -->
@@ -1221,7 +1384,16 @@
     if (!ds.rows.length) {
       return '<div class="p-8 text-center text-slate-400">Belum ada data siswa pada pilihan kelas ini.</div>';
     }
+    const isManual = arState.sourceType === 'manual';
     return `
+      ${
+        isManual
+          ? `<div class="mb-2.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div class="text-emerald-950 font-semibold">✍️ <strong>Mode Input Nilai Manual Aktif:</strong> Ketik <strong>Nilai Akhir (0–100)</strong> di kolom Total pada tabel di bawah — rincian skor per nomor soal, daya serap, remedial, dan pengayaan akan terisi otomatis!</div>
+              <button type="button" id="btnArPasteManualScores" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold whitespace-nowrap">📋 Tempel Daftar Nilai</button>
+            </div>`
+          : ''
+      }
       <div class="overflow-x-auto max-h-[480px] border rounded-xl">
         <table class="w-full text-left border-collapse text-[11px]">
           <thead class="bg-slate-100 border-b sticky top-0 z-10">
@@ -1230,7 +1402,7 @@
               <th class="py-2 px-3 border-r min-w-[180px]">Nama Peserta Didik</th>
               <th class="py-2 px-2 border-r text-center">Set</th>
               ${ds.items.map((it) => `<th class="py-2 px-1.5 border-r text-center font-mono" title="Maks ${it.maxScore}">${it.no}</th>`).join('')}
-              <th class="py-2 px-2 border-r text-center bg-indigo-50 text-indigo-950">Total</th>
+              <th class="py-2 px-2 border-r text-center bg-indigo-50 text-indigo-950">${isManual ? 'Nilai Akhir (Input)' : 'Total'}</th>
               <th class="py-2 px-2 border-r text-center bg-indigo-50 text-indigo-950">Daya Serap</th>
               <th class="py-2 px-2 text-center bg-indigo-50 text-indigo-950">Keterangan</th>
             </tr>
@@ -1244,7 +1416,13 @@
                 <td class="py-1.5 px-3 border-r font-semibold text-slate-900">${esc(r.nama)}</td>
                 <td class="py-1.5 px-2 border-r text-center text-slate-500">${esc(r.setLabel)}</td>
                 ${r.itemScores.map((sc) => `<td class="py-1.5 px-1.5 border-r text-center font-mono ${sc > 0 ? 'text-slate-900' : 'text-slate-300'}">${sc}</td>`).join('')}
-                <td class="py-1.5 px-2 border-r text-center font-extrabold">${r.totalScore}</td>
+                <td class="py-1 px-2 border-r text-center font-extrabold">
+                  ${
+                    isManual
+                      ? `<input type="number" min="0" max="100" data-ar-manual-score="${esc(r.stuKey)}" value="${r.hasAttempt ? r.totalScore : ''}" placeholder="0-100" class="w-16 px-1.5 py-1 rounded-lg border-2 border-emerald-400 bg-white text-center font-extrabold text-slate-900" />`
+                      : r.totalScore
+                  }
+                </td>
                 <td class="py-1.5 px-2 border-r text-center">${r.dayaSerapPct}%</td>
                 <td class="py-1.5 px-2 text-center font-extrabold ${r.tuntas ? 'text-emerald-700' : 'text-amber-700'}">${r.keterangan}</td>
               </tr>`
@@ -1362,6 +1540,49 @@
     document.getElementById('btnArClsClear')?.addEventListener('click', () => {
       const all = listAllKnownClasses(host);
       arState.selectedClasses = all.length ? [all[0]] : [];
+      host.render();
+    });
+
+    document.getElementById('arManualQCount')?.addEventListener('change', (e) => {
+      arState.manualQuestionCount = clamp(Number(e.target.value || 30), 5, 50);
+      host.render();
+    });
+
+    document.querySelectorAll('[data-ar-manual-score]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const key = inp.getAttribute('data-ar-manual-score');
+        const v = norm(inp.value);
+        if (v === '') {
+          delete arState.manualScores[key];
+        } else {
+          arState.manualScores[key] = clamp(Number(v), 0, 98);
+        }
+        saveManualScores(arState.manualScores);
+        host.render();
+      });
+    });
+
+    document.getElementById('btnArPasteManualScores')?.addEventListener('click', () => {
+      const raw = prompt('Tempel daftar nilai akhir siswa (1 angka per baris atau dipisahkan koma/spasi, sesuai urutan nama di tabel):');
+      if (!raw) return;
+      const nums = raw.split(/[\r\n,;\t\s]+/).map((x) => x.trim()).filter((x) => x !== '' && !isNaN(Number(x)));
+      if (!nums.length) return host.showToast('Tidak ada angka nilai valid yang terbaca.', 'warning');
+      const inputs = Array.from(document.querySelectorAll('[data-ar-manual-score]'));
+      let applied = 0;
+      inputs.forEach((inp, idx) => {
+        if (idx < nums.length) {
+          const key = inp.getAttribute('data-ar-manual-score');
+          arState.manualScores[key] = clamp(Number(nums[idx]), 0, 98);
+          applied++;
+        }
+      });
+      saveManualScores(arState.manualScores);
+      host.showToast(`${applied} nilai akhir berhasil diisi & analisis butir soal langsung diperbarui!`, 'success');
+      host.render();
+    });
+
+    document.getElementById('arDataMode')?.addEventListener('change', (e) => {
+      arState.dataMode = e.target.value === 'laporan' ? 'laporan' : 'real';
       host.render();
     });
 

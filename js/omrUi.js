@@ -23,6 +23,7 @@
     printPerSheet: 6,
     printTwoCol: true,
     printIncludeGuide: true,
+    printPaperSize: 'A4', // 'A4' | 'F4' | 'Legal' | 'Letter'
     // Scanner state, Live OpenCV.js Stabilizer & Auto-Save 5 detik
     scanSheetMode: 'auto', // 'auto' | 'single' | 'a4_split2'
     scanKelas: '',
@@ -930,15 +931,26 @@
             <p class="text-slate-600 leading-relaxed">
               Soal dibagi ke dalam kartu/lembar acak tanpa nomor urut (hanya menampilkan <strong>Kode LJK</strong> seperti <code>AP, BQ, CR, DS</code> atau <code>IS-K4</code>) sehingga siswa bebas mengambil lembar secara acak.
             </p>
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Ukuran Kertas Cetak</label>
+                <select id="omrPrintPaperSize" class="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/40 font-extrabold text-slate-900">
+                  <option value="A4" ${omrState.printPaperSize === 'A4' ? 'selected' : ''}>📄 A4 (21.0 × 29.7 cm)</option>
+                  <option value="F4" ${omrState.printPaperSize === 'F4' ? 'selected' : ''}>📄 F4 / Folio (21.5 × 33.0 cm)</option>
+                  <option value="Legal" ${omrState.printPaperSize === 'Legal' ? 'selected' : ''}>📄 Legal (21.6 × 35.6 cm)</option>
+                  <option value="Letter" ${omrState.printPaperSize === 'Letter' ? 'selected' : ''}>📄 Letter (21.6 × 27.9 cm)</option>
+                </select>
+              </div>
               <div>
                 <label class="block font-bold text-slate-700 mb-1">Soal per Kartu</label>
-                <input type="number" id="omrPrintPerSheet" min="3" max="15" value="${omrState.printPerSheet}" class="w-full px-3 py-1.5 rounded-xl border font-bold" />
+                <input type="number" id="omrPrintPerSheet" min="3" max="15" value="${omrState.printPerSheet}" class="w-full px-3 py-2 rounded-xl border font-bold" />
               </div>
-              <label class="flex items-center gap-2 pt-5 font-bold cursor-pointer">
+            </div>
+            <div class="flex flex-wrap gap-4 pt-1">
+              <label class="inline-flex items-center gap-2 font-bold cursor-pointer">
                 <input type="checkbox" id="omrPrintTwoCol" ${omrState.printTwoCol ? 'checked' : ''} class="rounded text-emerald-700" /> 2 Kolom Hemat
               </label>
-              <label class="flex items-center gap-2 pt-5 font-bold cursor-pointer">
+              <label class="inline-flex items-center gap-2 font-bold cursor-pointer">
                 <input type="checkbox" id="omrPrintGuide" ${omrState.printIncludeGuide ? 'checked' : ''} class="rounded text-emerald-700" /> Sertakan Kop &amp; Petunjuk
               </label>
             </div>
@@ -3259,10 +3271,16 @@
         catch (err) { host.showToast(err.message, 'error'); }
       });
     }
+    const selPaper = document.getElementById('omrPrintPaperSize');
+    if (selPaper) {
+      selPaper.addEventListener('change', (e) => {
+        omrState.printPaperSize = e.target.value || 'A4';
+      });
+    }
     const btnPrQs = document.getElementById('btnOmrPrintQuestions');
     if (btnPrQs) {
       btnPrQs.addEventListener('click', () => {
-        try { window.OmrEngine.openPrintQuestionsWindow(ex, { perSheet: omrState.printPerSheet, twoColumn: omrState.printTwoCol, includeGuide: omrState.printIncludeGuide }); }
+        try { window.OmrEngine.openPrintQuestionsWindow(ex, { perSheet: omrState.printPerSheet, twoColumn: omrState.printTwoCol, includeGuide: omrState.printIncludeGuide, paperSize: omrState.printPaperSize }); }
         catch (err) { host.showToast(err.message, 'error'); }
       });
     }

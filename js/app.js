@@ -4450,9 +4450,18 @@
 
   // TAB 4: SEMESTER (GANJIL & GENAP), 25 MODUL & BANK 1.000 SOAL
   function renderTeacherModulesTab() {
+    const selSemObj = state.semesters.find((s) => s.id === state.tModFilterSem);
+    const selSemType = selSemObj ? String(selSemObj.semester || '').trim().toLowerCase() : '';
+    const hasExactSemMatch = state.tModFilterSem === 'all' || state.courses.some((c) => c.semesterId === state.tModFilterSem);
     const filteredMods = state.modules.filter((m) => {
       const course = state.courses.find((c) => c.id === m.courseId);
-      if (state.tModFilterSem !== 'all' && course && course.semesterId !== state.tModFilterSem) return false;
+      if (state.tModFilterSem !== 'all' && course) {
+        if (hasExactSemMatch) {
+          if (course.semesterId !== state.tModFilterSem) return false;
+        } else if (selSemType && !String(course.semesterId || '').toLowerCase().includes(selSemType)) {
+          return false;
+        }
+      }
       if (state.tModFilterCourse !== 'all' && m.courseId !== state.tModFilterCourse) return false;
       return true;
     });

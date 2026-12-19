@@ -326,6 +326,11 @@
     const cKey = findCol(['kunci', 'kuncijawaban', 'jawaban', 'answer', 'key']);
     const cWeight = findCol(['bobot', 'weight', 'skor', 'nilai']);
     const cTopic = findCol(['topik', 'topic', 'materi', 'kd']);
+    const cIndikator = findCol(['indikator', 'indikatorsoal', 'indikatorasesmen']);
+    const cSumber = findCol(['sumber', 'sumbersoal', 'bukusumber']);
+    const cKesukaran = findCol(['kesukaran', 'tingkatkesukaran', 'levelkesukaran']);
+    const cAtp = findCol(['atp', 'tujuanpembelajaran', 'tp']);
+    const cKognitif = findCol(['kognitif', 'tingkatkognitif', 'levelkognitif', 'aspekkognitif']);
     if (cText < 0) throw new Error('Kolom "pertanyaan" atau "soal" tidak ditemukan pada baris header.');
 
     const out = [];
@@ -362,7 +367,13 @@
         answer,
         acceptAnswers,
         weight,
-        topic
+        topic,
+        materi: topic,
+        indikator: cIndikator >= 0 ? norm(r[cIndikator]) : '',
+        sumber: cSumber >= 0 ? norm(r[cSumber]) : '',
+        kesukaran: cKesukaran >= 0 ? (norm(r[cKesukaran]) || 'Sedang') : 'Sedang',
+        atp: cAtp >= 0 ? norm(r[cAtp]) : '',
+        kognitif: cKognitif >= 0 ? (norm(r[cKognitif]) || 'C3') : 'C3'
       });
     }
     if (!out.length) throw new Error('Tidak ada baris soal valid yang berhasil dibaca.');
@@ -385,11 +396,32 @@
 
   function buildSampleCsvTemplate() {
     return [
-      'pertanyaan,tipe,A,B,C,D,E,kunci,bobot,topik',
-      '"Apa rukun Islam yang pertama?",PG,"Shalat","Syahadat","Puasa","Zakat","Haji",B,2,"Rukun Islam"',
-      '"Pilih dua sifat wajib bagi Allah yang termasuk sifat Ma\'ani!",PGK,"Wujud","Qudrat","Iradat","Qidam","Baqa","B,C",4,"Sifat Wajib"',
-      '"Sebutkan istilah Islam moderat yang menjadi prinsip moderasi beragama!",ISIAN,,,,,,,"wasathiyah|islam wasathiyah|tawasuth",5,"Moderasi Beragama"'
+      'pertanyaan,tipe,A,B,C,D,E,kunci,bobot,materi,indikator,sumber,kesukaran,atp,kognitif',
+      '"Apa rukun Islam yang pertama?",PG,"Shalat","Syahadat","Puasa","Zakat","Haji",B,2,"Rukun Islam","Siswa mampu menyebutkan rukun Islam pertama","Buku Fikih Erlangga","Mudah","Memahami konsep fikih","C1"',
+      '"Pilih dua sifat wajib bagi Allah yang termasuk sifat Ma\'ani!",PGK,"Wujud","Qudrat","Iradat","Qidam","Baqa","B,C",4,"Sifat Wajib","Siswa mampu memilih sifat Ma\'ani","Buku Akidah Erlangga","Sedang","Menganalisis sifat wajib Allah","C3"',
+      '"Sebutkan istilah Islam moderat yang menjadi prinsip moderasi beragama!",ISIAN,,,,,,,"wasathiyah|islam wasathiyah|tawasuth",5,"Moderasi Beragama","Siswa mampu menyebutkan istilah Islam moderat","KMA 1503/2025","Mudah","Memahami Islam wasathiyah","C1"'
     ].join('\n');
+  }
+
+  function downloadSampleExcelTemplate() {
+    if (!window.XLSX) throw new Error('Library SheetJS (XLSX) belum termuat.');
+    const wb = window.XLSX.utils.book_new();
+    const pgRows = [
+      ['Soal', 'A', 'B', 'C', 'D', 'E', 'Kunci', 'Bobot', 'Indikator Soal', 'Sumber Soal', 'Materi', 'Tingkat Kesukaran', 'ATP', 'Tingkat Kognitif'],
+      ['Apa rukun Islam yang pertama?', 'Shalat', 'Syahadat', 'Puasa', 'Zakat', 'Haji', 'B', 2, 'Peserta didik mampu menyebutkan rukun Islam pertama.', 'Buku Fikih Erlangga', 'Rukun Islam', 'Mudah', 'Memahami konsep fikih', 'C1']
+    ];
+    const pgkRows = [
+      ['Soal', 'A', 'B', 'C', 'D', 'E', 'Kunci', 'Bobot', 'Indikator Soal', 'Sumber Soal', 'Materi', 'Tingkat Kesukaran', 'ATP', 'Tingkat Kognitif'],
+      ['Pilih dua sifat wajib bagi Allah yang termasuk sifat Ma\'ani!', 'Wujud', 'Qudrat', 'Iradat', 'Qidam', 'Baqa', 'B,C', 4, 'Peserta didik mampu mengidentifikasi sifat Ma\'ani.', 'Buku Akidah Erlangga', 'Sifat Wajib Allah', 'Sedang', 'Menganalisis sifat wajib Allah', 'C3']
+    ];
+    const isianRows = [
+      ['Soal', 'Kunci', 'Bobot', 'Indikator Soal', 'Sumber Soal', 'Materi', 'Tingkat Kesukaran', 'ATP', 'Tingkat Kognitif'],
+      ['Sebutkan istilah Islam moderat yang menjadi prinsip moderasi beragama!', 'wasathiyah|islam wasathiyah|tawasuth', 5, 'Peserta didik mampu menyebutkan istilah Islam moderat.', 'KMA 1503/2025', 'Moderasi Beragama', 'Mudah', 'Memahami Islam wasathiyah', 'C1']
+    ];
+    window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(pgRows), 'Pilihan Ganda');
+    window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(pgkRows), 'PG Kompleks');
+    window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(isianRows), 'Isian Singkat');
+    window.XLSX.writeFile(wb, 'Template_Bank_Soal_OMR_MAN1Muba.xlsx');
   }
 
   /* ===================== 4. GENERATOR LJK DINAMIS (A4/2 & A4 PENUH) ===================== */
@@ -1389,6 +1421,7 @@
     assignUniqueCodes,
     parseQuestionFile,
     buildSampleCsvTemplate,
+    downloadSampleExcelTemplate,
     computeLjkLayout,
     buildQrPayload,
     renderLjkSvg,

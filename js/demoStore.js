@@ -2526,7 +2526,13 @@
                 text: q.text,
                 options: q.options || [],
                 answer: q.answer || [],
-                topic: q.topic || ''
+                topic: q.topic || '',
+                indikator: q.indikator || (q.topic ? `Peserta didik mampu memahami ${q.topic}` : ''),
+                sumber: q.sumber || 'Buku Erlangga & KMA 1503/2025',
+                materi: q.materi || q.topic || '',
+                kesukaran: q.kesukaran || 'Sedang',
+                atp: q.atp || '',
+                kognitif: q.kognitif || 'C3'
               }));
             return { ok: true, questions: qs };
           }
@@ -2683,6 +2689,117 @@
             db.nilaiOmr = (db.nilaiOmr || []).filter((n) => n.id !== b.id);
             saveDb(db);
             return { ok: true };
+          }
+
+          /* ======================= HASIL ULANGAN, REMEDIAL & RAPOR ======================= */
+          case 'myOmrResults': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const cfg = db.raporConfig || { wModul: 40, wUlangan: 35, wUas: 25, remedialMaxCap: 78, pengayaanMaxCap: 95, pengayaanMaxBonus: 5, kktp: 75 };
+            const exams = db.omrExams || [];
+            const examMap = {};
+            exams.forEach((e) => { examMap[e.id] = e; });
+            const myScans = (db.omrScans || []).filter((s) =>
+              (s.siswaId && s.siswaId === sw.id) ||
+              (norm(s.kelas).toUpperCase() === norm(sw.kelas).toUpperCase() && norm(s.studentName).toUpperCase() === norm(sw.nama).toUpperCase())
+            );
+            const rems = (db.remedialSubmissions || []).filter((r) => r.siswaId === sw.id)
+              .sort((a, c) => String(c.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+            const results = myScans.map((s) => {
+              const ex = examMap[s.examId] || {};
+              const qMap = {};
+              (ex.questions || []).forEach((q) => { if (q.code) qMap[q.code] = q; if (q.id) qMap[q.id] = q; });
+              const wrongQuestions = [];
+              (s.details || []).forEach((d) => {
+                if (!d || d.status === 'benar' || d.status === 'kosong') return;
+                const qObj = qMap[d.code] || qMap[d.questionId] || null;
+                wrongQuestions.push({
+                  slotNo: d.slotNo,
+                  status: d.status === 'parsial' ? 'kurang_tepat' : 'salah',
+                  text: qObj ? qObj.text : '(Soal tidak tersedia)',
+                  topic: qObj ? (qObj.materi || qObj.topic || '') : ''
+                });
+              });
+              const latestRem = rems.find((r) => r.examId === s.examId) || null;
+              return {
+                scanId: s.id,
+                examId: s.examId,
+                examTitle: ex.title || s.examId,
+                subject: ex.subject || 'Akidah Akhlak',
+                scannedAt: s.scannedAt,
+                totalScore: s.totalScore,
+                pgScore: s.pgScore,
+                pgkScore: s.pgkScore,
+                isianScore: s.isianScore,
+                wrongCount: wrongQuestions.length,
+                wrongQuestions,
+                remedial: latestRem
+              };
+            });
+            return { ok: true, results, remedialSubmissions: rems, raporConfig: cfg };
+          }
+
+          case 'submitRemedialTask': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const cfg = db.raporConfig || { wModul: 40, wUlangan: 35, wUas: 25, remedialMaxCap: 78, pengayaanMaxCap: 95, pengayaanMaxBonus: 5, kktp: 75 };
+            const mode = b.mode === 'pengayaan' ? 'pengayaan' : 'remedial';
+            const subText = norm(b.submissionText);
+            if (subText.length < 15 && !norm(b.fileName)) throw new Error('Tuliskan penjelasan/refleksi atau unggah bukti tugas minimal 15 karakter.');
+            const wc = wordCount(subText);
+            const rawAiScore = clamp(68 + Math.min(28, Math.round(wc * 0.45)) + (norm(b.fileName) ? 6 : 0), 60, 98);
+            const origScore = Number(b.originalScore || 0);
+            const cappedScore = mode === 'remedial'
+              ? Math.min(rawAiScore, cfg.remedialMaxCap)
+              : Math.min(Math.max(origScore, Math.min(origScore + cfg.pengayaanMaxBonus, rawAiScore)), cfg.pengayaanMaxCap);
+            const finalExamScore = Math.max(origScore, cappedScore);
+            const now = nowIso();
+            const rec = {
+              id: uid('REM-'),
+              siswaId: sw.id,
+              studentName: sw.nama,
+              kelas: sw.kelas,
+              examId: norm(b.examId),
+              examTitle: norm(b.examTitle) || norm(b.examId),
+              mode,
+              optionType: norm(b.optionType) || 'mengerjakan_ulang',
+              optionLabel: norm(b.optionLabel) || norm(b.optionType),
+              submissionText: subText,
+              fileName: norm(b.fileName),
+              rawAiScore,
+              cappedScore,
+              finalExamScore,
+              aiFeedback: `Tugas ${mode} dinilai otomatis (${wc} kata).` + (mode === 'remedial' && rawAiScore > cfg.remedialMaxCap ? ` Disesuaikan ke batas maksimal remedial (${cfg.remedialMaxCap}).` : ''),
+              status: 'dinilai_ai',
+              submittedAt: now,
+              gradedAt: now
+            };
+            if (!Array.isArray(db.remedialSubmissions)) db.remedialSubmissions = [];
+            db.remedialSubmissions.unshift(rec);
+            saveDb(db);
+            return { ok: true, submission: rec };
+          }
+
+          case 't_remedialList': {
+            requireAuth(db, b.token, 'guru');
+            const cfg = db.raporConfig || { wModul: 40, wUlangan: 35, wUas: 25, remedialMaxCap: 78, pengayaanMaxCap: 95, pengayaanMaxBonus: 5, kktp: 75 };
+            return { ok: true, submissions: db.remedialSubmissions || [], raporConfig: cfg };
+          }
+
+          case 't_saveRaporConfig': {
+            requireAuth(db, b.token, 'guru');
+            const c = b.raporConfig || {};
+            db.raporConfig = {
+              wModul: clamp(Number(c.wModul ?? 40), 0, 100),
+              wUlangan: clamp(Number(c.wUlangan ?? 35), 0, 100),
+              wUas: clamp(Number(c.wUas ?? 25), 0, 100),
+              remedialMaxCap: clamp(Number(c.remedialMaxCap ?? 78), 50, 100),
+              pengayaanMaxCap: clamp(Number(c.pengayaanMaxCap ?? 95), 75, 100),
+              pengayaanMaxBonus: clamp(Number(c.pengayaanMaxBonus ?? 5), 0, 25),
+              kktp: clamp(Number(c.kktp ?? 75), 50, 100)
+            };
+            saveDb(db);
+            return { ok: true, raporConfig: db.raporConfig };
           }
 
           default:

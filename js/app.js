@@ -3508,6 +3508,7 @@
       { key: 'migration', icon: '🔄', label: 'Migrasi & Naik Jenjang', badge: '' },
       { key: 'modules', icon: '📚', label: 'Semester & Modul', badge: String(state.modules.length) },
       { key: 'omr', icon: '📝', label: 'Ulangan Harian OMR', badge: 'LJK' },
+      { key: 'examgen', icon: '🗂️', label: 'Generator Soal & Kisi-Kisi', badge: 'DOC' },
       { key: 'analisis', icon: '📈', label: 'Analisis & Remedial Excel', badge: 'XLSX', accent: true },
       { key: 'grades', icon: '📊', label: 'Rekap Nilai Modul', badge: String(state.tProgress.length) },
       { key: 'settings', icon: '⚙️', label: 'Pengelola & AI', badge: '' }
@@ -3640,6 +3641,8 @@
             ? renderTeacherModulesTab()
             : state.tTab === 'omr'
             ? (window.OmrUi ? window.OmrUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents }) : '')
+            : state.tTab === 'examgen'
+            ? (window.ExamGenUi ? window.ExamGenUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules }) : '')
             : state.tTab === 'analisis'
             ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, settings: state.tSettings, info: state.info }) : '')
             : state.tTab === 'grades'
@@ -4553,6 +4556,16 @@
       });
     }
 
+    if (state.tTab === 'examgen' && window.ExamGenUi) {
+      window.ExamGenUi.bindEvents({
+        courses: state.courses,
+        modules: state.modules,
+        openModal,
+        closeModal,
+        showToast,
+        render
+      });
+    }
     if (state.tTab === 'analisis' && window.AnalisisReport) {
       window.AnalisisReport.bindEvents({
         semesters: state.semesters,
@@ -5840,6 +5853,42 @@
           <textarea name="explanation" rows="2" placeholder="Jelaskan alasan kunci jawaban dan rujukan dalilnya..." class="w-full p-2.5 rounded-xl border border-slate-300">${esc(q.explanation || '')}</textarea>
         </div>
 
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div class="font-extrabold text-slate-800">Kerangka Soal, Kisi-Kisi &amp; Kartu Soal</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Level Kognitif (C1–C6)</label>
+              <select name="kognitif" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
+                ${['C1', 'C2', 'C3', 'C4', 'C5', 'C6'].map((c) => `<option value="${c}" ${(q.kognitif || 'C3') === c ? 'selected' : ''}>${c}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Tingkat Kesukaran</label>
+              <select name="kesukaran" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
+                ${['Mudah', 'Sedang', 'Sukar'].map((k) => `<option value="${k}" ${(q.kesukaran || 'Sedang') === k ? 'selected' : ''}>${k}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Sumber Soal</label>
+              <input type="text" name="sumber" value="${esc(q.sumber || '')}" placeholder="Buku Erlangga / KMA 1503" class="w-full px-2.5 py-1.5 rounded-lg border bg-white" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Materi Pokok</label>
+              <input type="text" name="materi" value="${esc(q.materi || q.topic || '')}" placeholder="Materi pokok modul..." class="w-full px-2.5 py-1.5 rounded-lg border bg-white" />
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">ATP / Tujuan Pembelajaran</label>
+              <input type="text" name="atp" value="${esc(q.atp || '')}" placeholder="Peserta didik mampu..." class="w-full px-2.5 py-1.5 rounded-lg border bg-white" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Indikator Asesmen (Indikator Soal)</label>
+            <input type="text" name="indikator" value="${esc(q.indikator || '')}" placeholder="Disajikan kasus..., peserta didik mampu..." class="w-full px-2.5 py-1.5 rounded-lg border bg-white" />
+          </div>
+        </div>
+
         <div class="flex justify-end gap-2 pt-2 border-t">
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm">
             ✓ Simpan Soal
@@ -5871,7 +5920,13 @@
           text: fd.get('text'),
           options,
           answer,
-          explanation: fd.get('explanation')
+          explanation: fd.get('explanation'),
+          kognitif: fd.get('kognitif'),
+          kesukaran: fd.get('kesukaran'),
+          sumber: fd.get('sumber'),
+          materi: fd.get('materi'),
+          atp: fd.get('atp'),
+          indikator: fd.get('indikator')
         }
       });
       if (!res || !res.ok) return showToast((res && res.error) || 'Gagal menyimpan soal.', 'error');

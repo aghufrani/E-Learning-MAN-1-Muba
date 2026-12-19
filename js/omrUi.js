@@ -763,7 +763,8 @@
                 </div>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button type="button" id="btnOmrDlTemplate" class="min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 font-bold inline-flex items-center gap-1.5 transition">⬇ Template CSV</button>
+                <button type="button" id="btnOmrDlTemplate" class="min-h-[38px] px-3 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 font-bold inline-flex items-center gap-1.5 transition">⬇ CSV</button>
+                <button type="button" id="btnOmrDlExcelTpl" class="min-h-[38px] px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-bold inline-flex items-center gap-1.5 transition">⬇ Excel (.XLSX)</button>
                 <label class="min-h-[38px] px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-extrabold cursor-pointer inline-flex items-center gap-1.5 transition">
                   📤 Upload CSV / XLSX
                   <input type="file" id="omrUploadBankFile" accept=".csv,.xlsx,.xls" class="hidden" />
@@ -892,13 +893,23 @@
               </div>
             </div>
 
-            <!-- Tombol Utama Download PDF via jsPDF -->
+            <!-- Tombol Utama Download PDF & JPG -->
             <div class="flex flex-wrap gap-2.5 pt-1">
               <button type="button" id="btnOmrJsPdfSplit2" class="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm transition">
                 ⬇ Download PDF LJK — A4 Dibagi 2 (jsPDF)
               </button>
               <button type="button" id="btnOmrJsPdfFull" class="min-h-[44px] py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold transition">
                 ⬇ PDF A4 Penuh
+              </button>
+            </div>
+
+            <!-- Tombol Download Gambar JPG Resolusi Tinggi -->
+            <div class="flex flex-wrap gap-2.5">
+              <button type="button" id="btnOmrJpgSplit2" class="flex-1 min-h-[40px] py-2 px-4 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-extrabold transition">
+                🖼 Download JPG (A4 Dibagi 2)
+              </button>
+              <button type="button" id="btnOmrJpgFull" class="min-h-[40px] py-2 px-4 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-bold transition">
+                🖼 JPG A4 Penuh
               </button>
             </div>
 
@@ -1404,34 +1415,48 @@
                           : ''
                       }
 
-                      <!-- Identitas Siswa Hasil Auto-Match + Pilih Cepat Roster Bila Lupa Absen -->
-                      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div class="sm:col-span-2">
-                          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">1. Kelas</label>
-                          <select data-sp-field="kelas" data-sp-idx="${pIdx}" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
-                            ${allClasses.map((k) => `<option value="${esc(k)}" ${kelasVal === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
-                            ${kelasVal && !allClasses.includes(kelasVal) ? `<option value="${esc(kelasVal)}" selected>${esc(kelasVal)}</option>` : ''}
-                          </select>
+                      <!-- Identitas Siswa Hasil Auto-Match + Pilih Cepat Roster + Override Paksa Siswa Baru -->
+                      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <div class="sm:col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">1. Kelas</label>
+                            <select data-sp-field="kelas" data-sp-idx="${pIdx}" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
+                              ${allClasses.map((k) => `<option value="${esc(k)}" ${kelasVal === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+                              ${kelasVal && !allClasses.includes(kelasVal) ? `<option value="${esc(kelasVal)}" selected>${esc(kelasVal)}</option>` : ''}
+                            </select>
+                          </div>
+                          <div class="sm:col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">2. No. Absen</label>
+                            <input type="text" data-sp-field="rollNo" data-sp-idx="${pIdx}" value="${esc(sp.rollNo || '')}" placeholder="01-99" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-mono font-extrabold" />
+                          </div>
+                          <div class="sm:col-span-4">
+                            <label class="block text-[10px] font-bold text-indigo-700 mb-0.5">⚡ Pilih dari Roster Kelas (Jika Lupa Absen)</label>
+                            <select data-sp-roster="${pIdx}" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/50 font-bold text-slate-800">
+                              <option value="">-- Pilih Siswa Kelas ${esc(kelasVal || '-')} (${rosterList.length}) --</option>
+                              ${rosterList
+                                .map((stu, rIdx) => {
+                                  const rNo = String(rIdx + 1).padStart(2, '0');
+                                  return `<option value="${rNo}|${esc(stu.id)}|${esc(stu.nama)}" ${sp.siswaId === stu.id ? 'selected' : ''}>${rNo} — ${esc(stu.nama)}</option>`;
+                                })
+                                .join('')}
+                            </select>
+                          </div>
+                          <div class="sm:col-span-4">
+                            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">3. Nama Siswa (Otomatis / Ketik Manual)</label>
+                            <input type="text" data-sp-field="studentName" data-sp-idx="${pIdx}" value="${esc(sp.studentName || '')}" placeholder="Nama lengkap siswa baru..." class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold" />
+                          </div>
                         </div>
-                        <div class="sm:col-span-2">
-                          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">2. No. Absen</label>
-                          <input type="text" data-sp-field="rollNo" data-sp-idx="${pIdx}" value="${esc(sp.rollNo || '')}" placeholder="01-99" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-mono font-extrabold" />
-                        </div>
-                        <div class="sm:col-span-4">
-                          <label class="block text-[10px] font-bold text-indigo-700 mb-0.5">⚡ Pilih dari Roster Kelas (Jika Lupa Absen)</label>
-                          <select data-sp-roster="${pIdx}" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/50 font-bold text-slate-800">
-                            <option value="">-- Pilih Siswa Kelas ${esc(kelasVal || '-')} (${rosterList.length}) --</option>
-                            ${rosterList
-                              .map((stu, rIdx) => {
-                                const rNo = String(rIdx + 1).padStart(2, '0');
-                                return `<option value="${rNo}|${esc(stu.id)}|${esc(stu.nama)}" ${sp.siswaId === stu.id ? 'selected' : ''}>${rNo} — ${esc(stu.nama)}</option>`;
-                              })
-                              .join('')}
-                          </select>
-                        </div>
-                        <div class="sm:col-span-4">
-                          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">3. Nama Siswa (Otomatis / Ketik Manual)</label>
-                          <input type="text" data-sp-field="studentName" data-sp-idx="${pIdx}" value="${esc(sp.studentName || '')}" placeholder="Nama lengkap siswa..." class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold" />
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
+                          <span class="text-[10.5px] text-slate-500">
+                            ${
+                              Number(sp.rollNo) > rosterList.length || sp.forceNewStudent
+                                ? `<strong class="text-teal-800">🆕 Mode Siswa Baru Aktif:</strong> Absen #${esc(sp.rollNo || '?')} di luar roster (${rosterList.length} siswa) — ketik nama siswa di atas lalu simpan.`
+                                : `Roster kelas ${esc(kelasVal || '-')} berisi ${rosterList.length} siswa. Untuk siswa baru yang belum terdaftar, gunakan absen &gt; ${rosterList.length}.`
+                            }
+                          </span>
+                          <button type="button" data-sp-force-new="${pIdx}" class="px-3 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 font-extrabold text-[11px] transition">
+                            🆕 Override Paksa Siswa Baru (Absen &gt; ${rosterList.length})
+                          </button>
                         </div>
                       </div>
 
@@ -1986,6 +2011,27 @@
       }
       const targetId = options.overwriteId || sp.savedScanId || '';
       const sc = sp.scoring || {};
+
+      // Jika mode Siswa Baru aktif & belum punya siswaId, daftarkan langsung ke Database Utama (sheet "Siswa")
+      const cleanName = norm(sp.studentName);
+      if (sp.forceNewStudent && !sp.siswaId && cleanName && !/^Siswa (Baru|Absen) #/i.test(cleanName)) {
+        try {
+          const stRes = await window.LmsApi.callApi('t_saveStudent', {
+            nama: cleanName,
+            kelas: sp.kelas || '',
+            statusSiswa: 'aktif',
+            accountStatus: 'belum_daftar',
+            catatan: `Ditambahkan otomatis dari Override Scan OMR (${ex.title || ex.id} • Absen #${sp.rollNo || '?'})`
+          });
+          if (stRes && stRes.ok && stRes.student && stRes.student.id) {
+            sp.siswaId = stRes.student.id;
+            if (Array.isArray(host.students)) host.students.push(stRes.student);
+            host.showToast(`Siswa baru "${cleanName}" (${sp.kelas}) berhasil ditambahkan ke Database Utama!`, 'success');
+          }
+        } catch (stErr) {
+          // Tetap lanjutkan simpan hasil scan meskipun tambah siswa gagal
+        }
+      }
       // Simpan decodedBlocks ringan tanpa gambar base64 agar sel Google Sheets tetap cepat
       const cleanBlocks = (sp.decodedBlocks || []).map((b) => ({
         slotNo: b.slotNo,
@@ -2345,7 +2391,12 @@
               </div>
             </div>
             <div>
-              <label class="block font-bold text-slate-600 mb-1">Nama Siswa Tercatat</label>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label class="block font-bold text-slate-600">Nama Siswa Tercatat (atau Ketik Manual untuk Siswa Baru)</label>
+                <button type="button" id="btnOvForceNewStudent" class="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 font-extrabold text-[10.5px] transition">
+                  🆕 Override Paksa Siswa Baru (Absen &gt; ${roster.length})
+                </button>
+              </div>
               <input type="text" id="ovStudentName" name="studentName" value="${esc(ov.studentName)}" class="w-full px-3 py-2 rounded-xl border bg-white font-bold" />
             </div>
           </div>
@@ -2478,6 +2529,20 @@
         renderOvModal();
       });
 
+      document.getElementById('btnOvForceNewStudent')?.addEventListener('click', () => {
+        syncOvFieldsFromDom();
+        const rList = getClassRoster(host, ov.kelas);
+        const curNum = Number(norm(ov.rollNo));
+        const nextExtra = Math.max(rList.length + 1, curNum > rList.length ? curNum : rList.length + 1);
+        ov.rollNo = String(nextExtra).padStart(2, '0');
+        ov.siswaId = '';
+        if (!ov.studentName || ov.studentName.startsWith('Siswa Absen #')) {
+          ov.studentName = `Siswa Baru #${ov.rollNo}`;
+        }
+        ov.overrideNote = `Override paksa siswa baru (Absen #${ov.rollNo}, belum di roster)`;
+        renderOvModal();
+      });
+
       document.querySelectorAll('[data-ov-slot-code]').forEach((sel) => {
         sel.addEventListener('change', () => {
           syncOvFieldsFromDom();
@@ -2526,6 +2591,24 @@
           answers: b.answers,
           matrix: b.matrix
         }));
+        // Jika mode Siswa Baru aktif di modal koreksi, daftarkan langsung ke Database Utama (sheet "Siswa")
+        const cleanOvName = norm(ov.studentName);
+        if (!ov.siswaId && ov.overrideNote && ov.overrideNote.includes('Override paksa siswa baru') && cleanOvName && !/^Siswa (Baru|Absen) #/i.test(cleanOvName)) {
+          try {
+            const stRes = await window.LmsApi.callApi('t_saveStudent', {
+              nama: cleanOvName,
+              kelas: ov.kelas || '',
+              statusSiswa: 'aktif',
+              accountStatus: 'belum_daftar',
+              catatan: `Ditambahkan otomatis dari Koreksi Scan OMR (Absen #${ov.rollNo || '?'})`
+            });
+            if (stRes && stRes.ok && stRes.student && stRes.student.id) {
+              ov.siswaId = stRes.student.id;
+              if (Array.isArray(host.students)) host.students.push(stRes.student);
+              host.showToast(`Siswa baru "${cleanOvName}" (${ov.kelas}) ditambahkan ke Database Utama!`, 'success');
+            }
+          } catch (stErr) {}
+        }
         const res = await window.LmsApi.callApi('t_omrSaveScan', {
           scan: {
             ...scan,
@@ -2994,6 +3077,13 @@
         downloadFile('Template_Bank_Soal_OMR_MAN1Muba.csv', '\uFEFF' + window.OmrEngine.buildSampleCsvTemplate(), 'text/csv;charset=utf-8');
       });
     }
+    const btnExTpl = document.getElementById('btnOmrDlExcelTpl');
+    if (btnExTpl) {
+      btnExTpl.addEventListener('click', () => {
+        try { window.OmrEngine.downloadSampleExcelTemplate(); host.showToast('Template Excel 3-Tab (.xlsx) diunduh!', 'success'); }
+        catch (err) { host.showToast(err.message, 'error'); }
+      });
+    }
     const upBank = document.getElementById('omrUploadBankFile');
     if (upBank) {
       upBank.addEventListener('change', async (e) => {
@@ -3117,6 +3207,40 @@
           host.showToast(`File PDF (${out.fileName}) berhasil dibuat via jsPDF!`, 'success');
         } catch (err) {
           host.showToast(err.message, 'error');
+        }
+      });
+    }
+    const btnJpgSplit = document.getElementById('btnOmrJpgSplit2');
+    if (btnJpgSplit) {
+      btnJpgSplit.addEventListener('click', async () => {
+        try {
+          const out = await window.OmrGenerator.downloadLjkJpg(ex, {
+            paperMode: 'a4_split2',
+            kelas: omrState.printKelas,
+            classCfg: omrState.classCfg,
+            universalQr: omrState.printUniversalQr,
+            universalHeader: omrState.printUniversalQr
+          });
+          host.showToast(`Gambar JPG (${out.fileName}) berhasil diunduh!`, 'success');
+        } catch (err) {
+          host.showToast(err.message || 'Gagal membuat JPG LJK.', 'error');
+        }
+      });
+    }
+    const btnJpgFull = document.getElementById('btnOmrJpgFull');
+    if (btnJpgFull) {
+      btnJpgFull.addEventListener('click', async () => {
+        try {
+          const out = await window.OmrGenerator.downloadLjkJpg(ex, {
+            paperMode: 'a4_full',
+            kelas: omrState.printKelas,
+            classCfg: omrState.classCfg,
+            universalQr: omrState.printUniversalQr,
+            universalHeader: omrState.printUniversalQr
+          });
+          host.showToast(`Gambar JPG (${out.fileName}) berhasil diunduh!`, 'success');
+        } catch (err) {
+          host.showToast(err.message || 'Gagal membuat JPG LJK.', 'error');
         }
       });
     }
@@ -3555,7 +3679,33 @@
         sp.rollNo = rNo;
         sp.siswaId = stuId;
         sp.studentName = stuNama;
+        sp.forceNewStudent = false;
         recheckDuplicateAfterIdentityEdit(sp, idx);
+        host.render();
+      });
+    });
+
+    document.querySelectorAll('[data-sp-force-new]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-sp-force-new'));
+        const sp = omrState.scanPanels[idx];
+        if (!sp) return;
+        pauseAutoSaveOnEdit(sp);
+        const rList = getClassRoster(host, sp.kelas);
+        const curNum = Number(norm(sp.rollNo));
+        // Cari nomor absen ekstra (> jumlah roster) yang belum dipakai di rekap ujian ini
+        let candidate = Math.max(rList.length + 1, curNum > rList.length ? curNum : rList.length + 1);
+        while (candidate < 99 && findDuplicateSavedScan(ex.id, sp.kelas, String(candidate).padStart(2, '0'), '', sp.savedScanId || null)) {
+          candidate++;
+        }
+        sp.rollNo = String(candidate).padStart(2, '0');
+        sp.siswaId = '';
+        sp.forceNewStudent = true;
+        if (!sp.studentName || sp.studentName.startsWith('Siswa Absen #')) {
+          sp.studentName = `Siswa Baru #${sp.rollNo}`;
+        }
+        recheckDuplicateAfterIdentityEdit(sp, idx);
+        host.showToast(`Mode Siswa Baru aktif: Absen #${sp.rollNo} (di luar roster). Silakan ketik nama siswa lalu simpan.`, 'info');
         host.render();
       });
     });

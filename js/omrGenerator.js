@@ -449,10 +449,99 @@
     return { fileName, ...res };
   }
 
+  function svgStringToImage(svgStr) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Gagal merender gambar LJK.')); };
+      img.src = url;
+    });
+  }
+
+  /**
+   * Mengekspor lembar LJK sebagai gambar JPG resolusi tinggi (siap cetak / bagikan):
+   * - Mode 'a4_split2': 2480 x 1754 px (A4 Landscape dibagi 2 dengan garis potong tengah)
+   * - Mode 'a4_full': 1754 x 2480 px (A4 Portrait penuh)
+   */
+  async function downloadLjkJpg(exam, opts = {}) {
+    const E = window.OmrEngine;
+    const classCfg = opts.classCfg || (exam && exam.config && exam.config.classOmrConfig) || E.defaultClassConfig();
+    const effConfig = {
+      ...((exam && exam.config) || {}),
+      ...(opts.pgPgkSlots ? { pgPgkSlots: Number(opts.pgPgkSlots) } : {}),
+      ...(opts.isianSlots !== undefined ? { isianSlots: Number(opts.isianSlots) } : {}),
+      ...(opts.paperMode ? { paperMode: opts.paperMode } : {})
+    };
+    const layout = E.computeLjkLayout(effConfig, classCfg);
+    const mode = opts.paperMode || effConfig.paperMode || 'a4_split2';
+    const kelas = norm(opts.kelas);
+    const universalQr = opts.universalQr !== false;
+    const universalHeader = opts.universalHeader !== undefined ? opts.universalHeader : universalQr;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+
+    if (mode === 'a4_split2') {
+      const W = 2480;
+      const H = 1754;
+      canvas.width = W;
+      canvas.height = H;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, W, H);
+
+      const svgL = E.renderLjkSvg(exam, layout, { kelas, classCfg, halfIdx: 1, universalQr, universalHeader });
+      const svgR = E.renderLjkSvg(exam, layout, { kelas, classCfg, halfIdx: 2, universalQr, universalHeader });
+      const [imgL, imgR] = await Promise.all([svgStringToImage(svgL), svgStringToImage(svgR)]);
+
+      const panelW = W / 2;
+      ctx.drawImage(imgL, 0, 0, panelW, H);
+      ctx.drawImage(imgR, panelW, 0, panelW, H);
+
+      // Garis potong tengah di X = 50%
+      ctx.save();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([16, 14]);
+      ctx.beginPath();
+      ctx.moveTo(panelW, 24);
+      ctx.lineTo(panelW, H - 24);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      const W = 1754;
+      const H = 2480;
+      canvas.width = W;
+      canvas.height = H;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, W, H);
+
+      const svg = E.renderLjkSvg(exam, layout, { kelas, classCfg, halfIdx: 1, universalQr, universalHeader });
+      const img = await svgStringToImage(svg);
+      ctx.drawImage(img, 0, 0, W, H);
+    }
+
+    const tag = universalQr
+      ? `Universal_${layout.pgPgkSlots}Slot_${layout.isianSlots}Isian`
+      : norm((exam && exam.title) || 'Ulangan').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 28);
+    const modeTag = mode === 'a4_split2' ? 'A4_Bagi2' : 'A4_Penuh';
+    const clsTag = kelas ? `_${kelas.replace(/[^a-zA-Z0-9]+/g, '')}` : '';
+    const fileName = `LJK_OMR_MAN1Muba_${tag}${clsTag}_${modeTag}.jpg`;
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = fileName;
+    a.click();
+    return { fileName, layout, mode };
+  }
+
   window.OmrGenerator = {
     isJsPdfReady() { return Boolean(resolveJsPdfCtor()); },
     drawSingleLjkPanelPdf,
     generateLjkPdfDoc,
-    downloadLjkPdf
+    downloadLjkPdf,
+    downloadLjkJpg
   };
 })();

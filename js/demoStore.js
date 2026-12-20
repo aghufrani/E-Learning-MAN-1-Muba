@@ -289,13 +289,107 @@
     return String(moduleId || '').replace(/^\d{4}-/, '');
   }
 
+  function normalizeQuestionChannels(q) {
+    let raw = (q && q.channels && typeof q.channels === 'object') ? q.channels : null;
+    if (!raw && q && typeof q.channelsJson === 'string' && q.channelsJson) {
+      try { raw = JSON.parse(q.channelsJson); } catch (e) { raw = null; }
+    }
+    let ch;
+    if (raw && typeof raw === 'object') {
+      ch = {
+        pretest: Boolean(raw.pretest),
+        tam: Boolean(raw.tam),
+        omr: Boolean(raw.omr),
+        um: Boolean(raw.um),
+        asas: Boolean(raw.asas),
+        uas: Boolean(raw.uas)
+      };
+    } else if (q && q.testType === 'pretest') {
+      ch = { pretest: true, tam: false, omr: false, um: false, asas: false, uas: false };
+    } else if (q && q.testType === 'final') {
+      ch = { pretest: false, tam: true, omr: false, um: false, asas: false, uas: false };
+    } else {
+      ch = { pretest: false, tam: false, omr: false, um: false, asas: false, uas: false };
+    }
+    const anyOn = ch.pretest || ch.tam || ch.omr || ch.um || ch.asas || ch.uas;
+    const isDraft = (q && (q.isDraft === true || String(q.isDraft) === 'true')) || !anyOn;
+    return { channels: ch, isDraft };
+  }
+
+  function buildQuestionMaps(db) {
+    const modMap = {}, courseMap = {}, semMap = {};
+    (db.semesters || []).forEach((s) => { semMap[s.id] = s; });
+    (db.courses || []).forEach((c) => { courseMap[c.id] = c; });
+    (db.modules || []).forEach((m) => {
+      modMap[m.id] = m;
+      const bm = baseModuleIdOf(m.id);
+      if (bm && !modMap[bm]) modMap[bm] = m;
+    });
+    return { modMap, courseMap, semMap };
+  }
+
+  function enrichBankQuestion(db, q, maps) {
+    const m = maps || buildQuestionMaps(db);
+    const mod = q.moduleId ? (m.modMap[q.moduleId] || m.modMap[baseModuleIdOf(q.moduleId)] || null) : null;
+    const course = mod && mod.courseId ? (m.courseMap[mod.courseId] || null) : null;
+    const sem = course && course.semesterId ? (m.semMap[course.semesterId] || null) : null;
+    const gradeLevel = norm(q.gradeLevel) || (course && course.gradeLevel ? String(course.gradeLevel) : '');
+    const fase = norm(q.fase) || (gradeLevel === '10' ? 'Fase E' : (gradeLevel ? 'Fase F' : ''));
+    const subject = norm(q.subject) || (course && course.subject ? norm(course.subject) : '');
+    const semester = norm(q.semester) || (sem && sem.semester ? norm(sem.semester) : '');
+    const bab = norm(q.bab) || (mod && mod.title ? norm(mod.title) : '');
+    const firstObj = mod && Array.isArray(mod.objectives) && mod.objectives.length ? norm(mod.objectives[0]) : '';
+    const qType = (q.qType === 'pgk' || q.qType === 'isian') ? q.qType : 'pg';
+    const chInfo = normalizeQuestionChannels(q);
+    return {
+      id: q.id,
+      moduleId: norm(q.moduleId),
+      courseId: mod ? norm(mod.courseId) : '',
+      testType: q.testType === 'pretest' ? 'pretest' : 'final',
+      order: Number(q.order || 1),
+      qType,
+      text: String(q.text || ''),
+      options: Array.isArray(q.options) ? q.options : [],
+      answer: Array.isArray(q.answer) ? q.answer : [],
+      explanation: norm(q.explanation),
+      topic: norm(q.topic),
+      qaFixed: norm(q.qaFixed),
+      indikator: norm(q.indikator) || (norm(q.topic) ? `Peserta didik mampu memahami ${norm(q.topic)}` : ''),
+      sumber: norm(q.sumber) || (course && course.bookRef ? norm(course.bookRef) : 'Buku Erlangga & KMA 1503/2025'),
+      materi: norm(q.materi) || norm(q.topic),
+      kesukaran: norm(q.kesukaran) || 'Sedang',
+      atp: norm(q.atp) || (mod ? (norm(mod.cpRef) || firstObj) : ''),
+      kognitif: norm(q.kognitif) || (qType === 'pgk' ? 'C4' : 'C3'),
+      weight: q.weight !== undefined && q.weight !== '' ? Number(q.weight) : (qType === 'isian' ? 5 : (qType === 'pgk' ? 4 : 2)),
+      gradeLevel,
+      fase,
+      subject,
+      semester,
+      bab,
+      channels: chInfo.channels,
+      isDraft: chInfo.isDraft
+    };
+  }
+
+  function matchesStudentChannel(q, testType) {
+    if (q.qType === 'isian') return false;
+    const ch = normalizeQuestionChannels(q);
+    if (ch.isDraft) return false;
+    if (testType === 'pretest') return ch.channels.pretest === true;
+    if (testType === 'final') return ch.channels.tam === true;
+    return ch.channels.pretest === true || ch.channels.tam === true;
+  }
+
   function questionsForModule(db, moduleId, testType) {
-    let qs = db.questions.filter((q) => q.moduleId === moduleId && (!testType || q.testType === testType));
+    const matchFn = (targetModId) => db.questions.filter((q) => {
+      if (q.moduleId !== targetModId) return false;
+      if (!testType) return true;
+      return matchesStudentChannel(q, testType);
+    });
+    let qs = matchFn(moduleId);
     if (!qs.length) {
       const baseId = baseModuleIdOf(moduleId);
-      if (baseId !== moduleId) {
-        qs = db.questions.filter((q) => q.moduleId === baseId && (!testType || q.testType === testType));
-      }
+      if (baseId !== moduleId) qs = matchFn(baseId);
     }
     return qs.sort((a, c) => Number(a.order) - Number(c.order));
   }
@@ -1973,7 +2067,7 @@
               targetModIds = mods.filter((m) => m.courseId === b.courseId).map((m) => m.id);
             }
             const baseIds = new Set(targetModIds.map(baseModuleIdOf));
-            const pool = db.questions.filter((q) => targetModIds.includes(q.moduleId) || baseIds.has(q.moduleId));
+            const pool = db.questions.filter((q) => (targetModIds.includes(q.moduleId) || baseIds.has(q.moduleId)) && matchesStudentChannel(q, ''));
             if (!pool.length) throw new Error('Bank soal latihan belum tersedia untuk pilihan ini.');
             const count = clamp(Number(b.count || 10), 5, Math.min(30, pool.length));
             const picked = shuffleArr(pool).slice(0, count).map((q) => ({
@@ -2547,17 +2641,36 @@
             requireAuth(db, b.token, 'guru');
             const q = b.question || {};
             const idx = q.id ? db.questions.findIndex((x) => x.id === q.id) : -1;
+            const cur = idx >= 0 ? db.questions[idx] : null;
+            const type = (q.qType === 'pgk' || q.qType === 'isian') ? q.qType : 'pg';
+            const prevCh = cur ? normalizeQuestionChannels(cur) : normalizeQuestionChannels({ testType: q.testType === 'final' ? 'final' : 'pretest' });
+            const nextCh = q.channels ? normalizeQuestionChannels({ channels: q.channels, isDraft: q.isDraft }) : prevCh;
             const obj = {
-              id: idx >= 0 ? q.id : uid('Q'),
-              moduleId: b.moduleId || q.moduleId,
+              id: cur ? cur.id : uid('Q'),
+              moduleId: cur ? (norm(q.moduleId) || cur.moduleId) : (b.moduleId || norm(q.moduleId)),
               testType: q.testType === 'final' ? 'final' : 'pretest',
-              order: Number(q.order || 1),
-              qType: q.qType === 'pgk' ? 'pgk' : 'pg',
+              order: Number(q.order || (cur ? cur.order : 1)),
+              qType: type,
               text: norm(q.text),
-              options: q.options || [],
+              options: type === 'isian' ? [] : (q.options || []),
               answer: q.answer || [],
               explanation: norm(q.explanation),
-              topic: norm(q.topic)
+              topic: norm(q.topic),
+              qaFixed: cur ? norm(cur.qaFixed) : '',
+              indikator: q.indikator !== undefined ? norm(q.indikator) : (cur ? norm(cur.indikator) : ''),
+              sumber: q.sumber !== undefined ? norm(q.sumber) : (cur ? norm(cur.sumber) : ''),
+              materi: q.materi !== undefined ? norm(q.materi) : (cur ? norm(cur.materi) : norm(q.topic)),
+              kesukaran: q.kesukaran !== undefined ? norm(q.kesukaran) : (cur ? norm(cur.kesukaran) : 'Sedang'),
+              atp: q.atp !== undefined ? norm(q.atp) : (cur ? norm(cur.atp) : ''),
+              kognitif: q.kognitif !== undefined ? norm(q.kognitif) : (cur ? norm(cur.kognitif) : (type === 'pgk' ? 'C4' : 'C3')),
+              weight: q.weight !== undefined ? Number(q.weight) : (cur && cur.weight !== undefined ? Number(cur.weight) : (type === 'isian' ? 5 : (type === 'pgk' ? 4 : 2))),
+              gradeLevel: q.gradeLevel !== undefined ? norm(q.gradeLevel) : (cur ? norm(cur.gradeLevel) : ''),
+              fase: q.fase !== undefined ? norm(q.fase) : (cur ? norm(cur.fase) : ''),
+              subject: q.subject !== undefined ? norm(q.subject) : (cur ? norm(cur.subject) : ''),
+              semester: q.semester !== undefined ? norm(q.semester) : (cur ? norm(cur.semester) : ''),
+              bab: q.bab !== undefined ? norm(q.bab) : (cur ? norm(cur.bab) : ''),
+              channels: nextCh.channels,
+              isDraft: nextCh.isDraft
             };
             if (idx >= 0) db.questions[idx] = obj;
             else db.questions.push(obj);
@@ -2769,25 +2882,177 @@
             } else if (b.courseId && b.courseId !== 'all') {
               modIds = new Set(db.modules.filter((m) => m.courseId === b.courseId).flatMap((m) => [m.id, baseModuleIdOf(m.id)]));
             }
+            const chFilter = norm(b.channel).toLowerCase();
+            const maps = buildQuestionMaps(db);
             const qs = db.questions
-              .filter((q) => !modIds || modIds.has(q.moduleId))
-              .map((q) => ({
-                id: q.id,
-                moduleId: q.moduleId,
-                testType: q.testType,
-                qType: q.qType === 'pgk' ? 'pgk' : 'pg',
-                text: q.text,
-                options: q.options || [],
-                answer: q.answer || [],
-                topic: q.topic || '',
-                indikator: q.indikator || (q.topic ? `Peserta didik mampu memahami ${q.topic}` : ''),
-                sumber: q.sumber || 'Buku Erlangga & KMA 1503/2025',
-                materi: q.materi || q.topic || '',
-                kesukaran: q.kesukaran || 'Sedang',
-                atp: q.atp || '',
-                kognitif: q.kognitif || 'C3'
-              }));
+              .filter((q) => {
+                if (modIds && !modIds.has(q.moduleId)) return false;
+                if (chFilter && chFilter !== 'all') {
+                  const ch = normalizeQuestionChannels(q);
+                  if (chFilter === 'draft') return ch.isDraft === true;
+                  if (ch.isDraft) return false;
+                  return ch.channels[chFilter] === true;
+                }
+                return true;
+              })
+              .map((q) => enrichBankQuestion(db, q, maps));
             return { ok: true, questions: qs };
+          }
+
+          /* ======================= MASTER BANK SOAL TERPADU ======================= */
+          case 't_bankList': {
+            requireAuth(db, b.token, 'guru');
+            const maps = buildQuestionMaps(db);
+            return { ok: true, questions: (db.questions || []).map((q) => enrichBankQuestion(db, q, maps)) };
+          }
+
+          case 't_bankSaveQuestion': {
+            requireAuth(db, b.token, 'guru');
+            const q = b.question || {};
+            if (!norm(q.text)) throw new Error('Teks pertanyaan wajib diisi.');
+            const idx = q.id ? db.questions.findIndex((x) => x.id === q.id) : -1;
+            const cur = idx >= 0 ? db.questions[idx] : null;
+            const type = (q.qType === 'pgk' || q.qType === 'isian') ? q.qType : 'pg';
+            const opts = type === 'isian' ? [] : (Array.isArray(q.options) ? q.options : []).map((o, i) => ({
+              id: norm(o.id) || (type === 'pgk' ? String(i + 1) : String.fromCharCode(65 + i)),
+              text: norm(o.text)
+            })).filter((o) => o.id && o.text);
+            let ans = [];
+            if (type === 'isian') {
+              ans = Array.isArray(q.answer) ? q.answer.map(norm).filter(Boolean) : (norm(q.answer) ? [norm(q.answer)] : []);
+              if (ans.length < 1) throw new Error('Soal Isian Singkat wajib memiliki kunci jawaban.');
+            } else {
+              const rawAns = Array.isArray(q.answer) ? q.answer.map((x) => norm(x).toUpperCase()) : norm(q.answer).toUpperCase().split(/[,;\s|]+/).filter(Boolean);
+              ans = rawAns.filter((a) => opts.some((o) => String(o.id).toUpperCase() === a));
+              if (type === 'pg' && (opts.length < 2 || opts.length > 5)) throw new Error('Soal Pilihan Ganda harus memiliki 2–5 opsi terisi.');
+              if (type === 'pg' && ans.length !== 1) throw new Error('Soal Pilihan Ganda harus memiliki tepat 1 kunci jawaban valid.');
+              if (type === 'pgk' && (opts.length < 2 || opts.length > 5)) throw new Error('Soal PG Kompleks harus memiliki 2–5 pernyataan terisi.');
+              if (type === 'pgk' && ans.length < 1) throw new Error('Soal PG Kompleks minimal memiliki 1 kunci jawaban valid.');
+            }
+            const chInfo = normalizeQuestionChannels({
+              channels: q.channels !== undefined ? q.channels : (cur ? cur.channels : null),
+              isDraft: q.isDraft !== undefined ? q.isDraft : (cur ? cur.isDraft : false),
+              testType: q.testType || (cur ? cur.testType : 'final')
+            });
+            const gradeLevel = norm(q.gradeLevel !== undefined ? q.gradeLevel : (cur ? cur.gradeLevel : ''));
+            const obj = {
+              id: cur ? cur.id : (norm(q.id) || uid('BQ')),
+              moduleId: norm(q.moduleId !== undefined ? q.moduleId : (cur ? cur.moduleId : '')),
+              testType: (chInfo.channels.pretest && !chInfo.channels.tam) ? 'pretest' : (q.testType === 'pretest' ? 'pretest' : 'final'),
+              order: Number(q.order || (cur ? cur.order : 99)),
+              qType: type,
+              text: norm(q.text),
+              options: opts,
+              answer: ans,
+              explanation: norm(q.explanation !== undefined ? q.explanation : (cur ? cur.explanation : '')),
+              topic: norm(q.topic !== undefined ? q.topic : (q.materi !== undefined ? q.materi : (cur ? cur.topic : ''))),
+              qaFixed: cur ? norm(cur.qaFixed) : '',
+              indikator: norm(q.indikator !== undefined ? q.indikator : (cur ? cur.indikator : '')),
+              sumber: norm(q.sumber !== undefined ? q.sumber : (cur ? cur.sumber : '')),
+              materi: norm(q.materi !== undefined ? q.materi : (cur ? cur.materi : '')),
+              kesukaran: norm(q.kesukaran !== undefined ? q.kesukaran : (cur ? cur.kesukaran : 'Sedang')) || 'Sedang',
+              atp: norm(q.atp !== undefined ? q.atp : (cur ? cur.atp : '')),
+              kognitif: norm(q.kognitif !== undefined ? q.kognitif : (cur ? cur.kognitif : (type === 'pgk' ? 'C4' : 'C3'))) || 'C3',
+              weight: q.weight !== undefined ? Number(q.weight) : (cur && cur.weight !== undefined ? Number(cur.weight) : (type === 'isian' ? 5 : (type === 'pgk' ? 4 : 2))),
+              gradeLevel,
+              fase: norm(q.fase !== undefined ? q.fase : (cur ? cur.fase : '')) || (gradeLevel === '10' ? 'Fase E' : (gradeLevel ? 'Fase F' : '')),
+              subject: norm(q.subject !== undefined ? q.subject : (cur ? cur.subject : '')),
+              semester: norm(q.semester !== undefined ? q.semester : (cur ? cur.semester : '')),
+              bab: norm(q.bab !== undefined ? q.bab : (cur ? cur.bab : '')),
+              channels: chInfo.channels,
+              isDraft: chInfo.isDraft
+            };
+            if (idx >= 0) db.questions[idx] = obj;
+            else db.questions.push(obj);
+            saveDb(db);
+            return { ok: true, question: enrichBankQuestion(db, obj, buildQuestionMaps(db)) };
+          }
+
+          case 't_bankBulkUpdateChannels': {
+            requireAuth(db, b.token, 'guru');
+            const updates = Array.isArray(b.updates) ? b.updates : [];
+            if (!updates.length) return { ok: true, updated: 0 };
+            const byId = {};
+            db.questions.forEach((q) => { byId[String(q.id)] = q; });
+            let updated = 0;
+            updates.forEach((u) => {
+              if (!u || !u.id) return;
+              const q = byId[String(u.id)];
+              if (!q) return;
+              const chInfo = normalizeQuestionChannels({ channels: u.channels, isDraft: u.isDraft, testType: q.testType });
+              q.channels = chInfo.channels;
+              q.isDraft = chInfo.isDraft;
+              if (chInfo.channels.pretest && !chInfo.channels.tam) q.testType = 'pretest';
+              else if (chInfo.channels.tam) q.testType = 'final';
+              updated++;
+            });
+            if (updated) saveDb(db);
+            return { ok: true, updated };
+          }
+
+          case 't_bankBulkImport': {
+            requireAuth(db, b.token, 'guru');
+            const list = Array.isArray(b.questions) ? b.questions : [];
+            if (!list.length) throw new Error('Daftar soal impor kosong.');
+            const maps = buildQuestionMaps(db);
+            const added = [];
+            list.forEach((q) => {
+              if (!q || !norm(q.text)) return;
+              const type = (q.qType === 'pgk' || q.qType === 'isian') ? q.qType : 'pg';
+              const opts = type === 'isian' ? [] : (Array.isArray(q.options) ? q.options : []).map((o, i) => ({
+                id: norm(o.id) || (type === 'pgk' ? String(i + 1) : String.fromCharCode(65 + i)),
+                text: norm(o.text)
+              })).filter((o) => o.id && o.text);
+              const ans = type === 'isian'
+                ? (Array.isArray(q.answer) ? q.answer.map(norm).filter(Boolean) : (norm(q.answer) ? [norm(q.answer)] : []))
+                : (Array.isArray(q.answer) ? q.answer.map((x) => norm(x).toUpperCase()) : norm(q.answer).toUpperCase().split(/[,;\s|]+/).filter(Boolean));
+              const chInfo = normalizeQuestionChannels({ channels: q.channels, isDraft: q.isDraft, testType: q.testType || 'final' });
+              const gradeLevel = norm(q.gradeLevel);
+              const obj = {
+                id: norm(q.id) || uid('BQ'),
+                moduleId: norm(q.moduleId),
+                testType: (chInfo.channels.pretest && !chInfo.channels.tam) ? 'pretest' : 'final',
+                order: Number(q.order || 99),
+                qType: type,
+                text: norm(q.text),
+                options: opts,
+                answer: ans,
+                explanation: norm(q.explanation),
+                topic: norm(q.topic || q.materi),
+                qaFixed: '',
+                indikator: norm(q.indikator),
+                sumber: norm(q.sumber),
+                materi: norm(q.materi),
+                kesukaran: norm(q.kesukaran) || 'Sedang',
+                atp: norm(q.atp),
+                kognitif: norm(q.kognitif) || (type === 'pgk' ? 'C4' : 'C3'),
+                weight: Number(q.weight || (type === 'isian' ? 5 : (type === 'pgk' ? 4 : 2))),
+                gradeLevel,
+                fase: norm(q.fase) || (gradeLevel === '10' ? 'Fase E' : (gradeLevel ? 'Fase F' : '')),
+                subject: norm(q.subject),
+                semester: norm(q.semester),
+                bab: norm(q.bab),
+                channels: chInfo.channels,
+                isDraft: chInfo.isDraft
+              };
+              db.questions.push(obj);
+              added.push(enrichBankQuestion(db, obj, maps));
+            });
+            if (!added.length) throw new Error('Tidak ada soal valid yang dapat diimpor.');
+            saveDb(db);
+            return { ok: true, count: added.length, questions: added };
+          }
+
+          case 't_bankBulkDelete': {
+            requireAuth(db, b.token, 'guru');
+            const ids = Array.isArray(b.ids) ? b.ids : [];
+            if (!ids.length) return { ok: true, deleted: 0 };
+            const idSet = new Set(ids.map(String));
+            const before = db.questions.length;
+            db.questions = db.questions.filter((q) => !idSet.has(String(q.id)));
+            const deleted = before - db.questions.length;
+            if (deleted) saveDb(db);
+            return { ok: true, deleted };
           }
 
           case 't_omrSaveClasses': {

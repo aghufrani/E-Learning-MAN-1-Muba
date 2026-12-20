@@ -7,6 +7,7 @@
     loaded: false,
     subTab: 'hub', // 'hub' | 'recap' | 'config' | 'print' | 'scan'
     hubFilter: 'all', // 'all' | 'planned' | 'active' | 'completed'
+    hubKelas: 'all',
     exams: [],
     scans: [],
     classCfg: null,
@@ -296,12 +297,26 @@
     const cntDone = examsWithStats.filter((x) => x.lifecycle === 'completed').length;
     const cntArchived = examsWithStats.filter((x) => x.lifecycle === 'archived').length;
 
+    const allHubClasses = Array.from(new Set([
+      ...(host.students || []).filter((s) => s.jenis !== 'uji_coba' && s.kelas).map((s) => norm(s.kelas).toUpperCase()),
+      ...omrState.exams.flatMap((e) => Array.isArray(e.classes) ? e.classes.map((c) => norm(c).toUpperCase()).filter(Boolean) : []),
+      ...omrState.scans.map((sc) => norm(sc.kelas).toUpperCase()).filter(Boolean)
+    ])).sort();
+
     const visibleExams = examsWithStats.filter((x) => {
-      if (omrState.hubFilter === 'planned') return x.lifecycle === 'planned';
-      if (omrState.hubFilter === 'active') return x.lifecycle === 'active';
-      if (omrState.hubFilter === 'completed') return x.lifecycle === 'completed';
-      if (omrState.hubFilter === 'archived') return x.lifecycle === 'archived';
-      return x.lifecycle !== 'archived';
+      if (omrState.hubFilter === 'planned' && x.lifecycle !== 'planned') return false;
+      else if (omrState.hubFilter === 'active' && x.lifecycle !== 'active') return false;
+      else if (omrState.hubFilter === 'completed' && x.lifecycle !== 'completed') return false;
+      else if (omrState.hubFilter === 'archived' && x.lifecycle !== 'archived') return false;
+      else if (omrState.hubFilter === 'all' && x.lifecycle === 'archived') return false;
+      if (omrState.hubKelas !== 'all') {
+        const target = norm(omrState.hubKelas).toUpperCase();
+        const clsArr = Array.isArray(x.exam.classes) ? x.exam.classes : [];
+        const matchCls = !clsArr.length || clsArr.some((c) => norm(c).toUpperCase() === target);
+        const matchScan = x.eScans.some((sc) => norm(sc.kelas).toUpperCase() === target);
+        if (!matchCls && !matchScan) return false;
+      }
+      return true;
     });
 
     const lifecycleBadge = (lc, sched) => {
@@ -381,8 +396,14 @@
               )
               .join('')}
           </div>
-          <div class="text-[11px] text-slate-500 font-semibold">
-            💡 Klik kartu ujian mana saja untuk membuka <strong>Laporan Lengkap</strong> ujian tersebut
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="omrHubKelasFilter" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-900 font-bold">
+              <option value="all">Semua Kelas (${allHubClasses.length})</option>
+              ${allHubClasses.map((k) => `<option value="${esc(k)}" ${norm(omrState.hubKelas).toUpperCase() === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
+            </select>
+            <div class="text-[11px] text-slate-500 font-semibold">
+              💡 Klik kartu ujian untuk <strong>Laporan Lengkap</strong>
+            </div>
           </div>
         </div>
 
@@ -778,11 +799,23 @@
 
             <!-- Ambil Otomatis dari Database Soal LMS (1.480 Soal) -->
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-end gap-2">
-              <div class="flex-1 min-w-[180px]">
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Ambil dari Database LMS (37 Modul / 1.480 Soal)</label>
+              <div class="flex-1 min-w-[160px]">
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Ambil dari Database LMS</label>
                 <select id="omrLmsCoursePick" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
                   <option value="all">Semua Mapel &amp; Modul LMS</option>
                   ${(host.courses || []).map((c) => `<option value="${esc(c.id)}" ${omrState.lmsPickCourse === c.id ? 'selected' : ''}>${esc(c.title)} (${esc(c.semesterId)})</option>`).join('')}
+                </select>
+              </div>
+              <div class="min-w-[120px]">
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Kanal Bank Soal</label>
+                <select id="omrLmsChannelPick" class="w-full px-2 py-1.5 rounded-lg border bg-white font-bold">
+                  <option value="all" ${(omrState.lmsPickChannel || 'all') === 'all' ? 'selected' : ''}>Semua Kanal</option>
+                  <option value="omr" ${omrState.lmsPickChannel === 'omr' ? 'selected' : ''}>Khusus OMR</option>
+                  <option value="um" ${omrState.lmsPickChannel === 'um' ? 'selected' : ''}>Khusus UM</option>
+                  <option value="asas" ${omrState.lmsPickChannel === 'asas' ? 'selected' : ''}>Khusus ASAS</option>
+                  <option value="uas" ${omrState.lmsPickChannel === 'uas' ? 'selected' : ''}>Khusus UAS</option>
+                  <option value="tam" ${omrState.lmsPickChannel === 'tam' ? 'selected' : ''}>TAM</option>
+                  <option value="draft" ${omrState.lmsPickChannel === 'draft' ? 'selected' : ''}>Draft</option>
                 </select>
               </div>
               <div class="w-20">
@@ -795,6 +828,9 @@
               </div>
               <button type="button" id="btnOmrImportFromLms" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-extrabold">
                 ⚡ Ambil dari LMS
+              </button>
+              <button type="button" id="btnOmrOpenBank" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold">
+                🗃️ Pilih di Bank Soal
               </button>
             </div>
 
@@ -2651,15 +2687,26 @@
   }
 
   /* ===================== MODAL PERENCANAAN UJIAN BARU (KOMPATIBEL LJK LAMA) ===================== */
-  function openPlanExamModal(host) {
+  function openPlanExamModal(host, opts) {
+    const prefilled = (opts && Array.isArray(opts.prefilledQuestions) && opts.prefilledQuestions.length)
+      ? opts.prefilledQuestions
+      : (Array.isArray(omrState.pendingBankQuestions) && omrState.pendingBankQuestions.length ? omrState.pendingBankQuestions : null);
+    const metaHint = (opts && opts.metaHint) || omrState.pendingBankMeta || null;
+    const prePg = prefilled ? prefilled.filter((q) => q.qType === 'pg').length : 0;
+    const prePgk = prefilled ? prefilled.filter((q) => q.qType === 'pgk').length : 0;
+    const preIsian = prefilled ? prefilled.filter((q) => q.qType === 'isian').length : 0;
     const clsCfg = omrState.classCfg || window.OmrEngine.defaultClassConfig();
     const allClasses = window.OmrEngine.listEffectiveClasses(clsCfg);
     const activeSem = (host && host.semesters || []).find((s) => s.status === 'aktif');
     const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
     // Ambil profil slot dari LJK ujian terakhir agar LJK lama otomatis 100% cocok tanpa cetak ulang!
     const lastExam = omrState.exams[0] || null;
-    const defSlots = Number((lastExam && lastExam.config && lastExam.config.pgPgkSlots) || 20);
-    const defIsian = Number((lastExam && lastExam.config && lastExam.config.isianSlots) ?? 5);
+    const defSlots = Math.max(Number((lastExam && lastExam.config && lastExam.config.pgPgkSlots) || 20), prePg + prePgk);
+    const defIsian = Math.max(Number((lastExam && lastExam.config && lastExam.config.isianSlots) ?? 5), preIsian);
+    const defSubject = (metaHint && metaHint.subject) || 'Akidah Akhlak';
+    const defTitle = prefilled && metaHint && metaHint.examType
+      ? `${metaHint.examType} — ${defSubject}${metaHint.grade ? ' Kls ' + (metaHint.grade === '10' ? 'X' : metaHint.grade === '11' ? 'XI' : 'XII') : ''}`
+      : '';
 
     host.openModal(`
       <form id="formOmrPlanExam" class="p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
@@ -2673,18 +2720,24 @@
           <button type="button" id="btnClsPlanModal" class="font-bold text-slate-400 text-base">✕</button>
         </div>
 
-        <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-950 leading-relaxed">
-          ♻️ <strong>Hemat Kertas:</strong> Ujian baru ini otomatis kompatibel dengan <strong>Lembar LJK lama / Universal</strong> yang sudah Anda cetak sebelumnya (tidak perlu men-generate LJK baru).
-        </div>
+        ${
+          prefilled
+            ? `<div class="p-3 rounded-xl bg-indigo-50 border border-indigo-300 text-indigo-950 font-bold">
+                ✓ ${prefilled.length} Soal dari Bank Soal Terpadu siap dipakai (PG: ${prePg}, PGK: ${prePgk}${preIsian ? ', Isian: ' + preIsian : ''})! Tinggal lengkapi judul, tanggal &amp; kelas di bawah lalu simpan.
+              </div>`
+            : `<div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-950 leading-relaxed">
+                ♻️ <strong>Hemat Kertas:</strong> Ujian baru ini otomatis kompatibel dengan <strong>Lembar LJK lama / Universal</strong> yang sudah Anda cetak sebelumnya (tidak perlu men-generate LJK baru).
+              </div>`
+        }
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="sm:col-span-2">
             <label class="block font-bold text-slate-700 mb-1">Judul Ujian / Ulangan Harian *</label>
-            <input type="text" name="title" required placeholder="Contoh: Ulangan Harian Bab 2 — Asmaul Husna & Akhlak Terpuji" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold" />
+            <input type="text" name="title" required value="${esc(defTitle)}" placeholder="Contoh: Ulangan Harian Bab 2 — Asmaul Husna & Akhlak Terpuji" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-bold" />
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">Mata Pelajaran</label>
-            <input type="text" name="subject" value="Akidah Akhlak" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold" />
+            <input type="text" name="subject" value="${esc(defSubject)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold" />
           </div>
           <div>
             <label class="block font-bold text-indigo-800 mb-1">Tanggal Pelaksanaan</label>
@@ -2723,12 +2776,29 @@
               <input type="number" name="autoPgk" min="0" max="20" value="5" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-extrabold text-center" />
             </div>
           </div>
-          <div>
-            <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Sumber Mapel Database LMS (ketika Auto-Ambil &gt; 0)</label>
-            <select name="lmsCourseId" class="w-full px-3 py-2 rounded-lg border bg-white font-bold">
-              <option value="all">Semua Mapel &amp; Modul LMS</option>
-              ${(host.courses || []).map((c) => `<option value="${esc(c.id)}">${esc(c.title)} (${esc(c.semesterId)})</option>`).join('')}
-            </select>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Sumber Mapel Database LMS (ketika Auto-Ambil &gt; 0)</label>
+              <select name="lmsCourseId" class="w-full px-3 py-2 rounded-lg border bg-white font-bold">
+                <option value="all">Semua Mapel &amp; Modul LMS</option>
+                ${(host.courses || []).map((c) => `<option value="${esc(c.id)}">${esc(c.title)} (${esc(c.semesterId)})</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Filter Kanal Bank Soal</label>
+              <select name="lmsChannel" class="w-full px-3 py-2 rounded-lg border bg-white font-bold">
+                <option value="all" selected>Semua Kanal</option>
+                <option value="omr">Khusus OMR</option>
+                <option value="um">Khusus UM</option>
+                <option value="asas">Khusus ASAS</option>
+                <option value="uas">Khusus UAS</option>
+                <option value="tam">TAM</option>
+                <option value="draft">Draft</option>
+              </select>
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button type="button" id="btnPlanOpenBank" class="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-[11px]">🗃️ Pilih Ceklis di Bank Soal</button>
           </div>
         </div>
 
@@ -2750,8 +2820,17 @@
       </form>
     `);
 
-    document.getElementById('btnClsPlanModal')?.addEventListener('click', host.closeModal);
-    document.getElementById('btnCancelPlanModal')?.addEventListener('click', host.closeModal);
+    document.getElementById('btnClsPlanModal')?.addEventListener('click', () => {
+      omrState.pendingBankQuestions = null; omrState.pendingBankMeta = null; host.closeModal();
+    });
+    document.getElementById('btnCancelPlanModal')?.addEventListener('click', () => {
+      omrState.pendingBankQuestions = null; omrState.pendingBankMeta = null; host.closeModal();
+    });
+    document.getElementById('btnPlanOpenBank')?.addEventListener('click', () => {
+      omrState.pendingBankQuestions = null; omrState.pendingBankMeta = null;
+      host.closeModal();
+      if (host.openBankSoal) host.openBankSoal();
+    });
     document.getElementById('formOmrPlanExam')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -2785,8 +2864,15 @@
 
       host.closeModal();
       host.setLoader(true, 'Menyimpan Rencana Ujian Baru...', 'Menyiapkan kode unik matriks PQRST yang kompatibel dengan LJK Universal/Lama.');
-      if (autoPg + autoPgk > 0) {
-        const qRes = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: fd.get('lmsCourseId') || 'all' });
+      if (prefilled && prefilled.length) {
+        draft.questions = prefilled.map((q) => ({
+          ...q,
+          weight: Number(q.weight || (q.qType === 'isian' ? 5 : (q.qType === 'pgk' ? 4 : 2)))
+        }));
+        omrState.pendingBankQuestions = null;
+        omrState.pendingBankMeta = null;
+      } else if (autoPg + autoPgk > 0) {
+        const qRes = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: fd.get('lmsCourseId') || 'all', channel: fd.get('lmsChannel') || 'all' });
         if (qRes && qRes.ok) {
           const pool = qRes.questions || [];
           const pick = (type, n) => {
@@ -2866,6 +2952,10 @@
         omrState.hubFilter = b.getAttribute('data-omr-hub-filter') || 'all';
         host.render();
       });
+    });
+    document.getElementById('omrHubKelasFilter')?.addEventListener('change', (e) => {
+      omrState.hubKelas = e.target.value || 'all';
+      host.render();
     });
 
     document.querySelectorAll('[data-omr-card-action]').forEach((b) => {
@@ -3115,15 +3205,19 @@
         }
       });
     }
+    document.getElementById('btnOmrOpenBank')?.addEventListener('click', () => {
+      if (host.openBankSoal) host.openBankSoal();
+    });
     const btnImpLms = document.getElementById('btnOmrImportFromLms');
     if (btnImpLms) {
       btnImpLms.addEventListener('click', async () => {
         readDraftFieldsFromDom(ex);
         omrState.lmsPickCourse = document.getElementById('omrLmsCoursePick')?.value || 'all';
+        omrState.lmsPickChannel = document.getElementById('omrLmsChannelPick')?.value || 'all';
         omrState.lmsPickPg = Number(document.getElementById('omrLmsPickPg')?.value || 10);
         omrState.lmsPickPgk = Number(document.getElementById('omrLmsPickPgk')?.value || 5);
         host.setLoader(true, 'Mengambil Soal dari Database LMS...', 'Memilih soal PG & PGK acak beserta kunci jawabannya.');
-        const res = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: omrState.lmsPickCourse });
+        const res = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: omrState.lmsPickCourse, channel: omrState.lmsPickChannel });
         host.setLoader(false);
         if (!res || !res.ok) return host.showToast('Gagal memuat bank soal LMS.', 'error');
         const pool = res.questions || [];
@@ -3839,12 +3933,22 @@
     }
   }
 
+  async function openPlanExamWithQuestions(host, questions, metaHint) {
+    omrState.pendingBankQuestions = Array.isArray(questions) ? questions.slice() : [];
+    omrState.pendingBankMeta = metaHint || null;
+    if (!omrState.loaded) await ensureLoaded(host, false);
+    omrState.subTab = 'hub';
+    if (host.render) host.render();
+    openPlanExamModal(host, { prefilledQuestions: omrState.pendingBankQuestions, metaHint });
+  }
+
   window.OmrUi = {
     renderTab,
     bindEvents,
     stopCamera,
     ensureLoaded,
+    openPlanExamWithQuestions,
     getState() { return omrState; },
-    reset() { stopCamera(); omrState.loaded = false; }
+    reset() { stopCamera(); omrState.loaded = false; omrState.hubKelas = 'all'; omrState.pendingBankQuestions = null; omrState.pendingBankMeta = null; }
   };
 })();

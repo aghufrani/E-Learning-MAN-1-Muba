@@ -32,6 +32,7 @@
     teacherName: 'Azzam Ghufrani, BA',
     teacherNip: 'NIP. 199801072024211011',
     lmsCourse: 'all',
+    lmsChannel: 'all',
     lmsCountPg: 10,
     lmsCountPgk: 5,
     omrExamId: '',
@@ -503,9 +504,7 @@
   function openPdfPrintWindow(title, bodyHtml) {
     const pKey = DOC_PAPERS[egState.paperSize] ? egState.paperSize : 'A4';
     const paper = DOC_PAPERS[pKey];
-    const w = window.open('', '_blank');
-    if (!w) throw new Error('Pop-up diblokir browser. Izinkan pop-up untuk export PDF.');
-    w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"/><title>${esc(title)}</title>
+    const buildHtml = (embedded) => `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"/><title>${esc(title)}</title>
       <style id="egDynPage">@page { size: ${paper.cssSize}; margin: 13mm; }</style>
       <style>
         body { font-family: "Times New Roman", Georgia, serif; font-size: 11pt; color: #000; line-height: 1.4; margin: 0; background: #e2e8f0; }
@@ -513,6 +512,7 @@
         .toolbar-actions { display: flex; align-items: center; gap: 8px; }
         .toolbar select { background: #ecfdf5; color: #064e3b; border: 1px solid #a7f3d0; padding: 6px 10px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; }
         .toolbar button { background: #fff; color: #064e3b; border: none; padding: 7px 14px; border-radius: 8px; font-weight: 800; cursor: pointer; }
+        .toolbar button.btn-close { background: #be123c; color: #fff; }
         .sheet { max-width: ${paper.sheetW}; margin: 12px auto; background: #fff; padding: 13mm; box-shadow: 0 2px 12px rgba(0,0,0,0.12); box-sizing: border-box; }
         thead { display: table-header-group; }
         tr { page-break-inside: avoid; }
@@ -528,11 +528,37 @@
             <option value="Letter" ${pKey === 'Letter' ? 'selected' : ''}>Kertas Letter</option>
           </select>
           <button onclick="window.print()">🖨 Simpan / Cetak PDF</button>
+          ${embedded ? '<button class="btn-close" onclick="window.parent.postMessage(\'eg_close_print_preview\', \'*\')">✕ Tutup</button>' : ''}
         </div>
       </div>
       <div class="sheet">${bodyHtml}</div>
-      </body></html>`);
-    w.document.close();
+      </body></html>`;
+    const w = window.open('', '_blank');
+    if (w) {
+      w.document.write(buildHtml(false));
+      w.document.close();
+      return;
+    }
+    const oldOv = document.getElementById('egPrintPreviewOverlay');
+    if (oldOv) oldOv.remove();
+    const ov = document.createElement('div');
+    ov.id = 'egPrintPreviewOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.88);display:flex;flex-direction:column;';
+    const ifr = document.createElement('iframe');
+    ifr.title = 'Pratinjau Cetak PDF Soal';
+    ifr.style.cssText = 'width:100%;height:100%;border:0;background:#e2e8f0;';
+    ifr.srcdoc = buildHtml(true);
+    ov.appendChild(ifr);
+    document.body.appendChild(ov);
+    if (!window._egPrintMsgBound) {
+      window._egPrintMsgBound = true;
+      window.addEventListener('message', (ev) => {
+        if (ev && ev.data === 'eg_close_print_preview') {
+          const el = document.getElementById('egPrintPreviewOverlay');
+          if (el) el.remove();
+        }
+      });
+    }
   }
 
   /* ===================== 3. RENDER UI & EVENT BINDING ===================== */
@@ -647,17 +673,36 @@
                 </button>
               </div>
 
-              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-end gap-2">
-                <div class="flex-1 min-w-[180px]">
-                  <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Ambil dari Database LMS</label>
-                  <select id="egLmsCourse" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
-                    <option value="all">Semua Mapel &amp; Modul LMS</option>
-                    ${(host.courses || []).map((c) => `<option value="${esc(c.id)}" ${egState.lmsCourse === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
-                  </select>
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div class="flex flex-wrap items-end gap-2">
+                  <div class="flex-1 min-w-[160px]">
+                    <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Ambil dari Database LMS</label>
+                    <select id="egLmsCourse" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold">
+                      <option value="all">Semua Mapel &amp; Modul LMS</option>
+                      ${(host.courses || []).map((c) => `<option value="${esc(c.id)}" ${egState.lmsCourse === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="min-w-[130px]">
+                    <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Filter Kanal Soal</label>
+                    <select id="egLmsChannel" class="w-full px-2 py-1.5 rounded-lg border bg-white font-bold">
+                      <option value="all" ${egState.lmsChannel === 'all' ? 'selected' : ''}>Semua Kanal</option>
+                      <option value="omr" ${egState.lmsChannel === 'omr' ? 'selected' : ''}>Khusus OMR</option>
+                      <option value="um" ${egState.lmsChannel === 'um' ? 'selected' : ''}>Khusus UM</option>
+                      <option value="asas" ${egState.lmsChannel === 'asas' ? 'selected' : ''}>Khusus ASAS</option>
+                      <option value="uas" ${egState.lmsChannel === 'uas' ? 'selected' : ''}>Khusus UAS</option>
+                      <option value="tam" ${egState.lmsChannel === 'tam' ? 'selected' : ''}>TAM (Akhir Modul)</option>
+                      <option value="pretest" ${egState.lmsChannel === 'pretest' ? 'selected' : ''}>Pretest</option>
+                      <option value="draft" ${egState.lmsChannel === 'draft' ? 'selected' : ''}>Draft</option>
+                    </select>
+                  </div>
+                  <div class="w-14"><label class="block text-[10px] font-bold mb-1">PG</label><input type="number" id="egLmsPg" value="${egState.lmsCountPg}" class="w-full px-2 py-1.5 rounded-lg border bg-white text-center font-bold" /></div>
+                  <div class="w-14"><label class="block text-[10px] font-bold mb-1">PGK</label><input type="number" id="egLmsPgk" value="${egState.lmsCountPgk}" class="w-full px-2 py-1.5 rounded-lg border bg-white text-center font-bold" /></div>
+                  <button type="button" id="btnEgImportLms" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-extrabold">⚡ Ambil</button>
                 </div>
-                <div class="w-16"><label class="block text-[10px] font-bold mb-1">PG</label><input type="number" id="egLmsPg" value="${egState.lmsCountPg}" class="w-full px-2 py-1.5 rounded-lg border bg-white text-center font-bold" /></div>
-                <div class="w-16"><label class="block text-[10px] font-bold mb-1">PGK</label><input type="number" id="egLmsPgk" value="${egState.lmsCountPgk}" class="w-full px-2 py-1.5 rounded-lg border bg-white text-center font-bold" /></div>
-                <button type="button" id="btnEgImportLms" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-extrabold">⚡ Ambil</button>
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
+                  <span class="text-[10.5px] text-slate-500">Ingin memilih butir soal secara presisi dengan ceklis &amp; filter kelas/fase/bab?</span>
+                  <button type="button" id="btnEgOpenBank" class="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-[11px]">🗃️ Pilih Ceklis dari Bank Soal Terpadu</button>
+                </div>
               </div>
 
               <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-end gap-2">
@@ -791,11 +836,15 @@
         host.showToast(err.message, 'error');
       }
     });
+    document.getElementById('btnEgOpenBank')?.addEventListener('click', () => {
+      if (host.openBankSoal) host.openBankSoal();
+    });
     document.getElementById('btnEgImportLms')?.addEventListener('click', async () => {
       egState.lmsCourse = document.getElementById('egLmsCourse')?.value || 'all';
+      egState.lmsChannel = document.getElementById('egLmsChannel')?.value || 'all';
       egState.lmsCountPg = Number(document.getElementById('egLmsPg')?.value || 10);
       egState.lmsCountPgk = Number(document.getElementById('egLmsPgk')?.value || 5);
-      const res = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: egState.lmsCourse });
+      const res = await window.LmsApi.callApi('t_omrBankQuestions', { courseId: egState.lmsCourse, channel: egState.lmsChannel });
       if (!res || !res.ok) return host.showToast('Gagal mengambil soal LMS.', 'error');
       const pool = res.questions || [];
       const pick = (type, n) => pool.filter((q) => q.qType === type).slice(0, n).map((q) => ({
@@ -809,6 +858,7 @@
         kognitif: q.kognitif || 'C3'
       }));
       const added = pick('pg', egState.lmsCountPg).concat(pick('pgk', egState.lmsCountPgk));
+      if (!added.length) return host.showToast('Tidak ada soal pada kombinasi mapel & kanal ini.', 'warning');
       egState.questions = egState.questions.concat(added);
       host.showToast(`${added.length} soal LMS ditambahkan!`, 'success');
       host.render();
@@ -865,5 +915,31 @@
     document.getElementById('btnEgPdfKartu')?.addEventListener('click', () => { if (requireQs()) openPdfPrintWindow(`Kartu Soal ${egState.examType}`, buildKartuSoalHtml()); });
   }
 
-  window.ExamGenUi = { renderTab, bindEvents };
+  function loadFromBank(questions, metaHint) {
+    const list = Array.isArray(questions) ? questions : [];
+    egState.questions = list.map((q, idx) => ({
+      id: q.id || `EGB-${Date.now().toString(36)}-${idx + 1}`,
+      qType: q.qType === 'pgk' ? 'pgk' : (q.qType === 'isian' ? 'isian' : 'pg'),
+      text: q.text || '',
+      options: Array.isArray(q.options) ? q.options.map((o, i) => ({
+        id: q.qType === 'pgk' ? String(i + 1) : (o.id || String.fromCharCode(65 + i)),
+        text: o.text || ''
+      })) : [],
+      answer: Array.isArray(q.answer) ? q.answer : (q.answer ? [String(q.answer)] : []),
+      weight: Number(q.weight || (q.qType === 'isian' ? 5 : (q.qType === 'pgk' ? 4 : 2))),
+      indikator: q.indikator || (q.topic ? `Peserta didik mampu memahami ${q.topic}` : '-'),
+      sumber: q.sumber || 'Bank Soal Terpadu MAN 1 Muba',
+      materi: q.materi || q.topic || '-',
+      kesukaran: q.kesukaran || 'Sedang',
+      atp: q.atp || '-',
+      kognitif: q.kognitif || (q.qType === 'pgk' ? 'C4' : 'C3')
+    }));
+    if (metaHint && typeof metaHint === 'object') {
+      if (metaHint.subject) egState.subject = metaHint.subject;
+      if (metaHint.kelasSemester) egState.kelasSemester = metaHint.kelasSemester;
+      if (metaHint.examType) egState.examType = metaHint.examType;
+    }
+  }
+
+  window.ExamGenUi = { renderTab, bindEvents, loadFromBank };
 })();

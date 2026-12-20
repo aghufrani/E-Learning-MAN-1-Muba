@@ -6,9 +6,10 @@
  */
 (function () {
   const tdState = {
-    subTab: 'queue', // 'queue' | 'empty' | 'inactive' | 'gallery'
+    subTab: 'queue', // 'queue' | 'below_kkm' | 'empty' | 'inactive' | 'gallery'
     filterKelas: 'all',
-    search: ''
+    search: '',
+    kkmSource: 'all' // 'all' | 'modul' | 'omr' | 'uas'
   };
 
   const QUICK_CHIPS = [
@@ -30,9 +31,11 @@
     tdState.subTab = 'queue';
     tdState.filterKelas = 'all';
     tdState.search = '';
+    tdState.kkmSource = 'all';
   }
 
   function computeSummary(host) {
+    const kkm = Number((host.raporConfig && host.raporConfig.kktp) || 75);
     const students = (host.students || []).filter((s) => s.jenis !== 'uji_coba');
     const clsFilter = tdState.filterKelas;
     const q = tdState.search.toLowerCase();
@@ -42,18 +45,27 @@
       if (q && !String(s.nama || '').toLowerCase().includes(q) && !String(s.id || '').toLowerCase().includes(q)) return false;
       return true;
     };
+    const matchRecord = (name, sid, cls) => {
+      if (clsFilter !== 'all' && norm(cls).toUpperCase() !== clsFilter.toUpperCase()) return false;
+      if (q && !String(name || '').toLowerCase().includes(q) && !String(sid || '').toLowerCase().includes(q)) return false;
+      return true;
+    };
     const filteredStudents = students.filter(matchStu);
     const stuById = {};
     students.forEach((s) => { stuById[s.id] = s; });
+    const modById = {};
+    (host.modules || []).forEach((m) => { modById[m.id] = m; });
+    const examById = {};
+    (host.omrExams || []).forEach((e) => { examById[e.id] = e; });
 
     const progress = (host.progress || []).filter((p) => {
       const s = stuById[p.siswaId];
-      return (!s || matchStu(s)) && (clsFilter === 'all' || norm(p.studentClass).toUpperCase() === clsFilter.toUpperCase());
+      return (!s || matchStu(s)) && matchRecord(p.studentName, p.siswaId, p.studentClass);
     });
-    const omrScans = (host.omrScans || []).filter((sc) => clsFilter === 'all' || norm(sc.kelas).toUpperCase() === clsFilter.toUpperCase());
-    const remedials = (host.remedials || []).filter((r) => clsFilter === 'all' || norm(r.kelas).toUpperCase() === clsFilter.toUpperCase());
-    const peerPosts = (host.peerPosts || []).filter((p) => clsFilter === 'all' || norm(p.kelas).toUpperCase() === clsFilter.toUpperCase());
-    const peerTaskSubs = (host.peerTaskSubs || []).filter((ts) => clsFilter === 'all' || norm(ts.kelas).toUpperCase() === clsFilter.toUpperCase());
+    const omrScans = (host.omrScans || []).filter((sc) => matchRecord(sc.studentName, sc.siswaId, sc.kelas));
+    const remedials = (host.remedials || []).filter((r) => matchRecord(r.studentName, r.siswaId, r.kelas));
+    const peerPosts = (host.peerPosts || []).filter((p) => matchRecord(p.authorName, p.authorId, p.kelas));
+    const peerTaskSubs = (host.peerTaskSubs || []).filter((ts) => matchRecord(ts.studentName, ts.siswaId, ts.kelas));
     const uasScores = host.uasScores || {};
 
     // 1. Perlu Dinilai Manual
@@ -98,9 +110,86 @@
 
     const inactiveStudents = matrixRows.filter((r) => !r.anyWork);
     const partialEmptyStudents = matrixRows.filter((r) => r.anyWork && r.missingCount > 0);
-    const pendingAccounts = (host.students || []).filter((s) => s.accountStatus === 'menunggu').length + (host.requests || []).filter((r) => r.status === 'baru').length;
+    const pendingAccounts =
+      students.filter((s) => s.accountStatus === 'menunggu' && matchStu(s)).length +
+      (host.requests || []).filter((r) => r.status === 'baru' && matchRecord(r.nama, r.siswaId || '', r.kelas)).length;
+
+    const belowKkmRows = [];
+    filteredStudents.forEach((s) => {
+      const sp = progByStu[s.id] || [];
+      const ssc = scanByStu[s.id] || [];
+      const srem = remByStu[s.id] || [];
+      const uasVal = uasScores[s.id] !== undefined && uasScores[s.id] !== '' ? Number(uasScores[s.id]) : null;
+
+      const belowMods = [];
+      sp.forEach((p) => {
+        const hasScore = p.totalScore !== null && p.totalScore !== '' && p.totalScore !== undefined;
+        const hasAuth = p.integrity && p.integrity.flagged && p.integrity.authenticScore != null && !p.integrity.teacherApproved;
+        if (!hasScore && !hasAuth) return;
+        const modObj = modById[p.moduleId];
+        const modKkm = Number((modObj && modObj.kkm) || kkm);
+        const effScore = hasAuth ? Number(p.integrity.authenticScore) : Number(p.totalScore);
+        if (effScore < modKkm) {
+          belowMods.push({
+            progressId: p.id,
+            moduleId: p.moduleId,
+            title: (modObj && modObj.title) || p.moduleId,
+            score: effScore,
+            kkm: modKkm,
+            gap: modKkm - effScore,
+            isRevision: Boolean(p.teacherNote && String(p.teacherNote).indexOf('[PERLU REVISI]') === 0)
+          });
+        }
+      });
+
+      const belowOmrs = [];
+      ssc.forEach((sc) => {
+        const rem = srem.find((r) => r.examId === sc.examId);
+        const rawScore = Number(sc.totalScore || 0);
+        const effScore = rem && rem.status === 'disetujui_guru'
+          ? Math.max(rawScore, Number(rem.finalExamScore ?? rem.cappedScore ?? 0))
+          : rawScore;
+        if (effScore < kkm) {
+          const exObj = examById[sc.examId];
+          belowOmrs.push({
+            examId: sc.examId,
+            title: (exObj && exObj.title) || sc.examId,
+            rawScore,
+            score: effScore,
+            gap: kkm - effScore,
+            remStatus: rem ? rem.status : 'belum',
+            remId: rem ? rem.id : ''
+          });
+        }
+      });
+
+      const belowUas = uasVal !== null && uasVal < kkm ? { score: uasVal, gap: kkm - uasVal } : null;
+      if (belowMods.length || belowOmrs.length || belowUas) {
+        const allScores = [
+          ...belowMods.map((m) => m.score),
+          ...belowOmrs.map((o) => o.score),
+          ...(belowUas ? [belowUas.score] : [])
+        ];
+        const allGaps = [
+          ...belowMods.map((m) => m.gap),
+          ...belowOmrs.map((o) => o.gap),
+          ...(belowUas ? [belowUas.gap] : [])
+        ];
+        belowKkmRows.push({
+          student: s,
+          belowMods,
+          belowOmrs,
+          belowUas,
+          lowestScore: Math.min(...allScores),
+          maxGap: Math.max(...allGaps),
+          totalIssues: belowMods.length + belowOmrs.length + (belowUas ? 1 : 0)
+        });
+      }
+    });
+    belowKkmRows.sort((a, b) => a.lowestScore - b.lowestScore || b.maxGap - a.maxGap);
 
     return {
+      kkm,
       allClasses: Array.from(new Set(students.map((s) => s.kelas).filter(Boolean))).sort(),
       ungradedModules,
       ungradedPeerSubs,
@@ -111,6 +200,7 @@
       peerPosts,
       progressWithUploads: progress.filter((p) => p.independentFileName || p.projectFileName || p.independentFileUrl || p.projectFileUrl),
       matrixRows,
+      belowKkmRows,
       inactiveStudents,
       partialEmptyStudents,
       pendingAccounts
@@ -140,8 +230,8 @@
           </div>
         </div>
 
-        <!-- 6 Kartu KPI Interaktif -->
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <!-- 7 Kartu KPI Interaktif -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
           <button type="button" data-td-sub="queue" class="text-left p-3.5 rounded-2xl border ${needGradeTotal ? 'border-amber-300 bg-amber-50/50' : 'border-slate-200 bg-white'} shadow-sm hover:ring-2 hover:ring-amber-200 transition">
             <div class="text-[10.5px] font-bold text-amber-900">📝 Perlu Dinilai Manual</div>
             <div class="text-2xl font-extrabold text-amber-700 mt-1">${needGradeTotal}</div>
@@ -151,6 +241,11 @@
             <div class="text-[10.5px] font-bold text-rose-900">🛡️ Perlu Disetujui</div>
             <div class="text-2xl font-extrabold text-rose-700 mt-1">${needApproveTotal}</div>
             <div class="text-[10px] text-slate-500">${sum.pendingIntegrity.length} integritas • ${sum.dupOmrScans.length} OMR</div>
+          </button>
+          <button type="button" data-td-sub="below_kkm" class="text-left p-3.5 rounded-2xl border ${sum.belowKkmRows.length ? 'border-rose-300 bg-rose-50/60' : 'border-emerald-200 bg-emerald-50/30'} shadow-sm hover:ring-2 hover:ring-rose-300 transition">
+            <div class="text-[10.5px] font-bold text-rose-900">📉 Di Bawah KKM (&lt;${sum.kkm}) ${info('t_below_kkm')}</div>
+            <div class="text-2xl font-extrabold ${sum.belowKkmRows.length ? 'text-rose-700' : 'text-emerald-700'} mt-1">${sum.belowKkmRows.length}</div>
+            <div class="text-[10px] text-slate-500">${sum.belowKkmRows.reduce((a, r) => a + r.belowMods.length, 0)} modul • ${sum.belowKkmRows.reduce((a, r) => a + r.belowOmrs.length, 0)} OMR</div>
           </button>
           <button type="button" data-td-sub="queue" class="text-left p-3.5 rounded-2xl border ${sum.activeRemedials.length ? 'border-indigo-300 bg-indigo-50/50' : 'border-slate-200 bg-white'} shadow-sm hover:ring-2 hover:ring-indigo-200 transition">
             <div class="text-[10.5px] font-bold text-indigo-900">🩹 Remedial &amp; Pengayaan</div>
@@ -177,6 +272,7 @@
         <!-- Sub-Tab Navigasi -->
         <div class="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
           <button type="button" data-td-sub="queue" class="min-h-[38px] px-4 py-2 rounded-xl font-extrabold transition ${tdState.subTab === 'queue' ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}">⚡ Antrean Tindakan &amp; Verifikasi</button>
+          <button type="button" data-td-sub="below_kkm" class="min-h-[38px] px-4 py-2 rounded-xl font-extrabold transition ${tdState.subTab === 'below_kkm' ? 'bg-rose-700 text-white shadow-sm' : 'text-rose-800 hover:bg-rose-50'}">📉 Di Bawah KKM &lt; ${sum.kkm} (${sum.belowKkmRows.length})</button>
           <button type="button" data-td-sub="empty" class="min-h-[38px] px-4 py-2 rounded-xl font-extrabold transition ${tdState.subTab === 'empty' ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}">📭 Matriks Nilai Kosong (${sum.matrixRows.length})</button>
           <button type="button" data-td-sub="inactive" class="min-h-[38px] px-4 py-2 rounded-xl font-extrabold transition ${tdState.subTab === 'inactive' ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}">🚫 Belum Mengerjakan (${sum.inactiveStudents.length})</button>
           <button type="button" data-td-sub="gallery" class="min-h-[38px] px-4 py-2 rounded-xl font-extrabold transition ${tdState.subTab === 'gallery' ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}">🖼️ Pantau Karya &amp; Upload</button>
@@ -185,6 +281,8 @@
         ${
           tdState.subTab === 'queue'
             ? renderQueueSubTab(sum)
+            : tdState.subTab === 'below_kkm'
+            ? renderBelowKkmSubTab(sum)
             : tdState.subTab === 'empty'
             ? renderEmptyMatrixSubTab(sum)
             : tdState.subTab === 'inactive'
@@ -263,6 +361,100 @@
                 `).join('')}</div>`
           }
         </div>
+      </div>
+    `;
+  }
+
+  function filterBelowKkmBySource(rows) {
+    if (tdState.kkmSource === 'modul') return rows.filter((r) => r.belowMods.length > 0);
+    if (tdState.kkmSource === 'omr') return rows.filter((r) => r.belowOmrs.length > 0);
+    if (tdState.kkmSource === 'uas') return rows.filter((r) => Boolean(r.belowUas));
+    return rows;
+  }
+
+  function renderBelowKkmSubTab(sum) {
+    const filtered = filterBelowKkmBySource(sum.belowKkmRows);
+    const cntMod = sum.belowKkmRows.filter((r) => r.belowMods.length > 0).length;
+    const cntOmr = sum.belowKkmRows.filter((r) => r.belowOmrs.length > 0).length;
+    const cntUas = sum.belowKkmRows.filter((r) => Boolean(r.belowUas)).length;
+    const remBadge = (st) => {
+      if (st === 'perlu_revisi') return '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9.5px] font-extrabold">Perlu Revisi</span>';
+      if (st === 'disetujui_guru') return '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9.5px] font-extrabold">Disetujui</span>';
+      if (st === 'dinilai_ai' || st === 'menunggu_guru') return '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9.5px] font-extrabold">Menunggu Guru</span>';
+      return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9.5px] font-bold">Belum Remedial</span>';
+    };
+
+    return `
+      <div class="bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-rose-100 flex flex-wrap items-center justify-between gap-2.5 bg-rose-50/40">
+          <div>
+            <h4 class="text-sm font-extrabold text-rose-950">📉 Daftar Siswa Nilai Di Bawah KKM (&lt; ${sum.kkm}) ${info('t_below_kkm')}</h4>
+            <p class="text-[11px] text-slate-600">Menampilkan siswa dengan nilai Modul LMS (memakai Nilai Asli bila ada flag integritas), Ulangan Harian OMR, atau UAS di bawah KKM.</p>
+          </div>
+          <button type="button" id="tdBtnExportBelowKkmXlsx" class="px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold">📥 Ekspor Daftar &lt; KKM (.xlsx)</button>
+        </div>
+
+        <div class="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center gap-2 bg-white">
+          <span class="font-bold text-slate-500">Sumber Nilai:</span>
+          ${[
+            ['all', `Semua Sumber (${sum.belowKkmRows.length})`],
+            ['modul', `📘 Modul LMS (${cntMod})`],
+            ['omr', `📝 Ulangan OMR (${cntOmr})`],
+            ['uas', `🎓 UAS (${cntUas})`]
+          ].map(([k, lbl]) => `
+            <button type="button" data-td-kkm-src="${k}" class="px-3 py-1.5 rounded-xl border font-extrabold text-[11px] transition ${tdState.kkmSource === k ? 'bg-rose-700 text-white border-rose-700 shadow-sm' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-rose-50'}">${lbl}</button>
+          `).join('')}
+        </div>
+
+        ${
+          filtered.length === 0
+            ? `<div class="p-8 text-center text-emerald-700 font-bold">Tidak ada siswa dengan nilai di bawah KKM (${sum.kkm}) pada filter ini.</div>`
+            : `<div class="overflow-x-auto max-h-[520px]">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-slate-50 border-b sticky top-0 text-[10.5px] font-extrabold uppercase text-slate-500">
+                    <tr>
+                      <th class="py-2.5 px-4">Siswa &amp; Kelas</th>
+                      <th class="py-2.5 px-3 text-center">Terendah &amp; Selisih</th>
+                      <th class="py-2.5 px-3">Rincian Nilai &lt; KKM (Modul / OMR / UAS)</th>
+                      <th class="py-2.5 px-3 text-center">Status Remedial</th>
+                      <th class="py-2.5 px-4 text-right">Aksi Cepat</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${filtered.slice(0, 150).map((r) => {
+                      const firstRem = r.belowOmrs.find((o) => o.remId);
+                      const firstMod = r.belowMods[0];
+                      const remStatusSummary = r.belowOmrs.length
+                        ? r.belowOmrs.map((o) => remBadge(o.remStatus)).join(' ')
+                        : '<span class="text-[10px] text-slate-400">—</span>';
+                      return `
+                        <tr class="hover:bg-rose-50/30">
+                          <td class="py-2.5 px-4">
+                            <div class="font-extrabold text-slate-900">${esc(r.student.nama)}</div>
+                            <div class="text-[10.5px] text-slate-500">Kelas <strong>${esc(r.student.kelas)}</strong> • ${esc(r.student.id)}</div>
+                          </td>
+                          <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                            <div class="text-sm font-extrabold text-rose-700">${r.lowestScore}</div>
+                            <div class="text-[10px] font-bold text-rose-600">−${r.maxGap} dari KKM</div>
+                          </td>
+                          <td class="py-2.5 px-3 space-y-1 text-[11px]">
+                            ${r.belowMods.map((m) => `<div><span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">Modul</span> <strong>${esc(m.title)}</strong>: <span class="text-rose-700 font-extrabold">${m.score}</span>/${m.kkm}${m.isRevision ? ' <span class="text-rose-600 font-bold">(Revisi)</span>' : ''}</div>`).join('')}
+                            ${r.belowOmrs.map((o) => `<div><span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[10px]">OMR</span> <strong>${esc(o.title)}</strong>: <span class="text-rose-700 font-extrabold">${o.score}</span>/${sum.kkm}</div>`).join('')}
+                            ${r.belowUas ? `<div><span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[10px]">UAS</span> Nilai UAS: <span class="text-rose-700 font-extrabold">${r.belowUas.score}</span>/${sum.kkm}</div>` : ''}
+                          </td>
+                          <td class="py-2.5 px-3 text-center space-y-1">${remStatusSummary}</td>
+                          <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+                            ${firstMod ? `<button type="button" data-td-inspect-mod="${esc(firstMod.progressId)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[10.5px]">Periksa Modul</button>` : ''}
+                            ${firstRem ? `<button type="button" data-td-inspect-rem="${esc(firstRem.remId)}" class="px-2.5 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-[10.5px]">Cek Remedial</button>` : ''}
+                            <button type="button" data-td-go-remedial="${esc(r.student.kelas)}" class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[10.5px]">Buka Remedial</button>
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>`
+        }
       </div>
     `;
   }
@@ -489,6 +681,16 @@
     document.querySelectorAll('[data-td-sub]').forEach((b) => {
       b.addEventListener('click', () => { tdState.subTab = b.getAttribute('data-td-sub'); host.render(); });
     });
+    document.querySelectorAll('[data-td-kkm-src]').forEach((b) => {
+      b.addEventListener('click', () => { tdState.kkmSource = b.getAttribute('data-td-kkm-src') || 'all'; host.render(); });
+    });
+    document.querySelectorAll('[data-td-go-remedial]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const cls = b.getAttribute('data-td-go-remedial') || 'all';
+        if (host.goRemedialFor) host.goRemedialFor(cls, 'all');
+        else if (host.goTab) host.goTab('remedial');
+      });
+    });
     document.querySelectorAll('[data-td-inspect-rem]').forEach((b) => {
       b.addEventListener('click', () => openRemedialInspectModal(host, b.getAttribute('data-td-inspect-rem')));
     });
@@ -533,6 +735,25 @@
       const rows = [['ID', 'Nama Siswa', 'Kelas', 'Status Akun', 'Email', 'WhatsApp']];
       sum.inactiveStudents.forEach((r) => rows.push([r.student.id, r.student.nama, r.student.kelas, r.student.accountStatus, r.student.email || '-', r.student.phone || '-']));
       exportRows(rows, 'Siswa_Belum_Mengerjakan_MAN1Muba.xlsx');
+    });
+    document.getElementById('tdBtnExportBelowKkmXlsx')?.addEventListener('click', () => {
+      const sum = computeSummary(host);
+      const filtered = filterBelowKkmBySource(sum.belowKkmRows);
+      const rows = [['ID', 'Nama Siswa', 'Kelas', 'Nilai Terendah', 'Selisih KKM', 'Modul < KKM', 'OMR < KKM', 'UAS < KKM', 'Status Remedial']];
+      filtered.forEach((r) => {
+        rows.push([
+          r.student.id,
+          r.student.nama,
+          r.student.kelas,
+          r.lowestScore,
+          r.maxGap,
+          r.belowMods.map((m) => `${m.title} (${m.score}/${m.kkm})`).join('; ') || '-',
+          r.belowOmrs.map((o) => `${o.title} (${o.score}/${sum.kkm})`).join('; ') || '-',
+          r.belowUas ? r.belowUas.score : '-',
+          r.belowOmrs.map((o) => o.remStatus).join('; ') || '-'
+        ]);
+      });
+      exportRows(rows, `Siswa_Di_Bawah_KKM_${tdState.filterKelas === 'all' ? 'Semua_Kelas' : tdState.filterKelas}.xlsx`);
     });
   }
 

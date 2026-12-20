@@ -70,6 +70,26 @@
       desc: 'Menghitung waktu belajar nyata saat tab LMS terbuka aktif dan ada interaksi manusia wajar. Sistem otomatis menjeda hitungan jika mendeteksi auto-klik/bot atau tab ditinggal diam.',
       example: 'Jika nilai tinggi (≥80) tetapi durasi aktif sangat minim (<10 mnt/modul), status akan ditandai agar Anda belajar lebih teliti.'
     },
+    stu_notifications: {
+      title: 'Pemberitahuan & Status Penilaian Terbaru',
+      desc: 'Menampilkan seluruh info penting yang perlu Anda tindak lanjuti: tugas remedial/pengayaan yang perlu direvisi, hasil yang sudah disetujui guru, serta nilai modul/ulangan yang masih di bawah KKM.',
+      example: 'Klik tombol "Perbaiki Sekarang" pada kartu merah untuk langsung membuka ulangan/remedial terkait beserta catatan guru.'
+    },
+    t_below_kkm: {
+      title: 'Daftar Nilai Di Bawah KKM',
+      desc: 'Memantau seluruh siswa yang memiliki nilai Modul LMS (memakai Nilai Asli bila ada flag integritas), Ulangan Harian OMR, atau UAS di bawah KKM (75).',
+      example: 'Gunakan filter kelas dan sumber nilai, lalu ekspor ke Excel untuk tindak lanjut remedial.'
+    },
+    t_rem_status_filter: {
+      title: 'Filter Status Pengajuan Remedial',
+      desc: 'Menyaring pengajuan remedial/pengayaan menjadi Perlu Penilaian (belum ditinjau guru), Perlu Revisi (dikembalikan ke siswa), atau Sudah Ditinjau/Disetujui.',
+      example: 'Pilih "Perlu Penilaian" lalu gunakan Approve Nilai AI untuk menyetujui massal dengan cepat.'
+    },
+    t_approval_kelas_filter: {
+      title: 'Filter Kelas Approval & Tiket',
+      desc: 'Menyaring antrean persetujuan akun siswa baru dan tiket perubahan email berdasarkan rombel kelas tertentu.',
+      example: 'Tombol "Approve Semua" hanya menyetujui siswa pada kelas yang sedang dipilih.'
+    },
     t_dashboard: {
       title: 'Dashboard Pemantauan Guru',
       desc: 'Pusat pantauan nilai kosong, tugas yang belum dinilai, pengajuan remedial/pengayaan, siswa belum mengerjakan sama sekali, serta inspeksi karya.',
@@ -506,6 +526,11 @@
       title: 'Monitor Penilaian Sebaya & Generator LKPD',
       desc: 'Memantau objektivitas nilai sebaya, meng-approve kelompok wawancara kepribadian, mediasi/override nilai, men-generate LKPD/rubrik, dan ekspor Excel.',
       example: 'Buka tab Approval Kelompok Wawancara untuk membentuk 5 kelompok seimbang secara otomatis.'
+    },
+    t_banksoal: {
+      title: 'Master Bank Soal Terpadu (Anti-Bocor)',
+      desc: 'Tabel bergaya Excel berisi seluruh soal LMS (Pretest hingga Tes Akhir Modul) lengkap dengan filter Mapel, Kelas, Fase, Semester, Bab/Modul, TP/ATP, Kognitif C1–C6, dan ceklis kanal publikasi di ujung kanan (PRE/TAM/OMR/UM/ASAS/UAS/DRAFT).',
+      example: 'Centang soal khusus UAS/OMR atau Draft agar tidak bocor ke siswa, lalu pilih beberapa soal dan klik "Generate Laporan Soal" atau "Buat Ulangan OMR".'
     },
     t_omr: {
       title: 'Ulangan Harian OMR & LJK A4/2',

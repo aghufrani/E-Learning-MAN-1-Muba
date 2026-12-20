@@ -86,14 +86,18 @@
     tActFilterStatus: 'all',
     tActSearch: '',
     studentActivity: null,
+    tApprovalFilterKelas: 'all',
     tFilterGrade: 'all',
     tFilterKelas: 'all',
     tFilterAccStatus: 'all',
     tSearchQuery: '',
     tSelectedStudentIds: [],
     tMigSourceKelas: '',
+    tMigSearch: '',
     tModFilterSem: 'all',
+    tModFilterKelas: 'all',
     tModFilterCourse: 'all',
+    tGradeFilterKelas: 'all',
     tGradeFilterCourse: 'all'
   };
 
@@ -542,6 +546,11 @@
     if (window.PeerAssessment && window.PeerAssessment.ensureStudentData) {
       try {
         await window.PeerAssessment.ensureStudentData({ user: state.user, modules: state.modules, courses: state.courses });
+      } catch (e) {}
+    }
+    if (window.StudentOutcomes && window.StudentOutcomes.ensureStudentLoaded) {
+      try {
+        await window.StudentOutcomes.ensureStudentLoaded({ user: state.user }, false);
       } catch (e) {}
     }
     ensureStudentSelection();
@@ -1609,13 +1618,79 @@
     }).length;
     const pctDone = state.modules.length ? Math.round((passedCount / state.modules.length) * 100) : 0;
 
+    const buildStudentNotifications = () => {
+      const list = [];
+      if (window.StudentOutcomes && window.StudentOutcomes.getStudentNotifications) {
+        try {
+          const soNotifs = window.StudentOutcomes.getStudentNotifications() || [];
+          soNotifs.forEach((n) => list.push({ ...n, targetType: 'exam' }));
+        } catch (e) {}
+      }
+      (state.modules || []).forEach((m) => {
+        const p = getProg(m.id);
+        if (!p) return;
+        const modKkm = Number(m.kkm || 75);
+        const noteStr = String(p.teacherNote || '');
+        const isRev = noteStr.indexOf('[PERLU REVISI]') === 0 || p.gradedBy === 'Perlu Perbaikan Siswa (Guru)';
+        const isPendingIg = Boolean(p.integrity && p.integrity.pendingReview && !p.integrity.teacherApproved);
+        const hasAuth = Boolean(p.integrity && p.integrity.flagged && p.integrity.authenticScore != null && !p.integrity.teacherApproved);
+        const hasScore = p.totalScore !== null && p.totalScore !== '' && p.totalScore !== undefined;
+        const effScore = hasAuth ? Number(p.integrity.authenticScore) : (hasScore ? Number(p.totalScore) : null);
+
+        if (isRev) {
+          list.push({
+            severity: 'urgent',
+            category: 'modul_revisi',
+            title: '↩ Tugas Modul Perlu Diperbaiki',
+            detail: `${m.title}`,
+            feedback: noteStr.replace(/^\[PERLU REVISI\]\s*/i, '') || 'Silakan periksa kembali dan perbaiki tugas modul Anda.',
+            moduleId: m.id,
+            courseId: m.courseId,
+            targetType: 'modul',
+            actionLabel: 'Buka Modul'
+          });
+        } else if (isPendingIg) {
+          list.push({
+            severity: 'warning',
+            category: 'modul_pending_ig',
+            title: '🛡️ Modul Menunggu Verifikasi Integritas Guru',
+            detail: `${m.title} • Nilai Asli: ${p.integrity.authenticScore ?? '-'} (modul berikutnya terkunci sementara)`,
+            feedback: '',
+            moduleId: m.id,
+            courseId: m.courseId,
+            targetType: 'modul',
+            actionLabel: 'Lihat Modul'
+          });
+        } else if (effScore !== null && effScore < modKkm) {
+          list.push({
+            severity: 'warning',
+            category: 'modul_below_kkm',
+            title: `📉 Nilai Modul Di Bawah KKM (${modKkm})`,
+            detail: `${m.title} • Nilai ${hasAuth ? 'Asli ' : ''}: ${effScore} (kurang ${modKkm - effScore} poin)`,
+            feedback: noteStr || '',
+            moduleId: m.id,
+            courseId: m.courseId,
+            targetType: 'modul',
+            actionLabel: 'Pelajari & Perbaiki'
+          });
+        }
+      });
+      const rank = { urgent: 0, warning: 1, info: 2, success: 3 };
+      list.sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9));
+      return list;
+    };
+
+    const allNotifs = buildStudentNotifications();
+    const urgentNotifCount = allNotifs.filter((n) => n.severity === 'urgent' || n.severity === 'warning').length;
+    const examNotifCount = allNotifs.filter((n) => n.targetType === 'exam' && (n.severity === 'urgent' || n.severity === 'warning')).length;
+
     const navItems = [
-      { id: 'dashboard', icon: '📊', label: 'Dashboard', desc: 'Biodata & progres' },
+      { id: 'dashboard', icon: '📊', label: 'Dashboard', desc: 'Biodata & progres', badge: urgentNotifCount ? String(urgentNotifCount) : '' },
       { id: 'profil', icon: '👤', label: 'Profil', desc: 'Biodata & ubah akun' },
       { id: 'modul', icon: '📚', label: 'Modul', desc: `${state.modules.length} modul belajar` },
       { id: 'peer', icon: '🤝', label: 'Penilaian Sebaya', desc: 'Karya, presentasi & kelompok' },
       { id: 'latihan', icon: '🎯', label: 'Latihan Mandiri', desc: 'Kapanpun & pembahasan' },
-      { id: 'ulangan', icon: '📝', label: 'Hasil Ulangan & Remedial', desc: 'Evaluasi & perbaikan nilai' },
+      { id: 'ulangan', icon: '📝', label: 'Hasil Ulangan & Remedial', desc: 'Evaluasi & perbaikan nilai', badge: examNotifCount ? String(examNotifCount) : '' },
       { id: 'rapor', icon: '🎓', label: 'Perkiraan Nilai Rapor', desc: 'Akumulasi modul & ujian' }
     ];
 
@@ -1721,11 +1796,14 @@
                         : 'bg-white text-slate-700 border-transparent hover:bg-slate-50 hover:border-slate-200'
                     }"
                   >
-                    <span class="text-lg leading-none shrink-0">${item.icon}</span>
+                    <span class="text-lg leading-none shrink-0 relative">${item.icon}${item.badge ? `<span class="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-extrabold flex items-center justify-center">${esc(item.badge)}</span>` : ''}</span>
                     <div class="min-w-0 flex-1">
                       <div class="text-[13px] font-extrabold flex items-center justify-between gap-1">
                         <span class="truncate">${item.label}</span>
-                        ${infoBtn('nav_' + item.id, active ? 'light' : '')}
+                        <span class="flex items-center gap-1 shrink-0">
+                          ${item.badge ? `<span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold ${active ? 'bg-rose-500 text-white' : 'bg-rose-100 text-rose-800'}">${esc(item.badge)}</span>` : ''}
+                          ${infoBtn('nav_' + item.id, active ? 'light' : '')}
+                        </span>
                       </div>
                       <div class="text-[10.5px] truncate ${active ? 'text-emerald-100' : 'text-slate-400'}">${item.desc}</div>
                     </div>
@@ -1830,6 +1908,113 @@
             </div>
           </div>
         </div>
+
+        <!-- PANEL PEMBERITAHUAN & STATUS PENILAIAN TERBARU SISWA -->
+        ${(() => {
+          const notifs = [];
+          if (window.StudentOutcomes && window.StudentOutcomes.getStudentNotifications) {
+            try {
+              (window.StudentOutcomes.getStudentNotifications() || []).forEach((n) => notifs.push({ ...n, targetType: 'exam' }));
+            } catch (e) {}
+          }
+          (state.modules || []).forEach((m) => {
+            const p = getProg(m.id);
+            if (!p) return;
+            const modKkm = Number(m.kkm || 75);
+            const noteStr = String(p.teacherNote || '');
+            const isRev = noteStr.indexOf('[PERLU REVISI]') === 0 || p.gradedBy === 'Perlu Perbaikan Siswa (Guru)';
+            const isPendingIg = Boolean(p.integrity && p.integrity.pendingReview && !p.integrity.teacherApproved);
+            const hasAuth = Boolean(p.integrity && p.integrity.flagged && p.integrity.authenticScore != null && !p.integrity.teacherApproved);
+            const hasScore = p.totalScore !== null && p.totalScore !== '' && p.totalScore !== undefined;
+            const effScore = hasAuth ? Number(p.integrity.authenticScore) : (hasScore ? Number(p.totalScore) : null);
+            if (isRev) {
+              notifs.push({
+                severity: 'urgent',
+                title: '↩ Tugas Modul Perlu Diperbaiki',
+                detail: `${m.title}`,
+                feedback: noteStr.replace(/^\[PERLU REVISI\]\s*/i, '') || 'Silakan periksa kembali dan perbaiki tugas modul Anda.',
+                moduleId: m.id,
+                courseId: m.courseId,
+                targetType: 'modul',
+                actionLabel: 'Buka Modul'
+              });
+            } else if (isPendingIg) {
+              notifs.push({
+                severity: 'warning',
+                title: '🛡️ Modul Menunggu Verifikasi Integritas Guru',
+                detail: `${m.title} • Nilai Asli: ${p.integrity.authenticScore ?? '-'}`,
+                feedback: '',
+                moduleId: m.id,
+                courseId: m.courseId,
+                targetType: 'modul',
+                actionLabel: 'Lihat Modul'
+              });
+            } else if (effScore !== null && effScore < modKkm) {
+              notifs.push({
+                severity: 'warning',
+                title: `📉 Nilai Modul Di Bawah KKM (${modKkm})`,
+                detail: `${m.title} • Nilai ${hasAuth ? 'Asli ' : ''}: ${effScore} (kurang ${modKkm - effScore} poin)`,
+                feedback: noteStr || '',
+                moduleId: m.id,
+                courseId: m.courseId,
+                targetType: 'modul',
+                actionLabel: 'Pelajari & Perbaiki'
+              });
+            }
+          });
+          const rank = { urgent: 0, warning: 1, info: 2, success: 3 };
+          notifs.sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9));
+          const cntAction = notifs.filter((n) => n.severity === 'urgent' || n.severity === 'warning').length;
+          const cntWait = notifs.filter((n) => n.severity === 'info').length;
+          const cntDone = notifs.filter((n) => n.severity === 'success').length;
+          const styleMap = {
+            urgent: 'border-l-4 border-l-rose-600 bg-rose-50/80 border-rose-200 text-rose-950',
+            warning: 'border-l-4 border-l-amber-500 bg-amber-50/80 border-amber-200 text-amber-950',
+            info: 'border-l-4 border-l-sky-500 bg-sky-50/80 border-sky-200 text-sky-950',
+            success: 'border-l-4 border-l-emerald-600 bg-emerald-50/80 border-emerald-200 text-emerald-950'
+          };
+          const btnMap = {
+            urgent: 'bg-rose-600 hover:bg-rose-700 text-white',
+            warning: 'bg-amber-600 hover:bg-amber-700 text-white',
+            info: 'bg-sky-700 hover:bg-sky-800 text-white',
+            success: 'bg-emerald-700 hover:bg-emerald-800 text-white'
+          };
+          return `
+            <div id="stuNotificationPanel" class="bg-white rounded-2xl border ${cntAction ? 'border-rose-200' : 'border-slate-200'} shadow-sm p-5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">🔔 Pemberitahuan &amp; Status Penilaian Terbaru ${infoBtn('stu_notifications')}</h3>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Info revisi tugas, hasil remedial/pengayaan yang sudah ditinjau guru, serta nilai yang masih di bawah KKM.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold">
+                  ${cntAction ? `<span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800">${cntAction} Perlu Tindakan</span>` : ''}
+                  ${cntWait ? `<span class="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">${cntWait} Menunggu Penilaian</span>` : ''}
+                  ${cntDone ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">${cntDone} Sudah Ditinjau</span>` : ''}
+                </div>
+              </div>
+              ${
+                notifs.length === 0
+                  ? `<div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs font-bold text-emerald-900">✅ Tidak ada pemberitahuan revisi atau nilai di bawah KKM saat ini. Pertahankan semangat belajarmu!</div>`
+                  : `<div class="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      ${notifs.map((n) => `
+                        <div class="p-3 rounded-xl border ${styleMap[n.severity] || styleMap.info} flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                          <div class="min-w-0 space-y-0.5">
+                            <div class="font-extrabold">${esc(n.title)}</div>
+                            <div class="text-[11px] opacity-90">${esc(n.detail)}</div>
+                            ${n.feedback ? `<div class="text-[11px] italic mt-1 bg-white/70 px-2.5 py-1 rounded-lg border border-black/5">💬 Catatan Guru: "${esc(n.feedback)}"</div>` : ''}
+                          </div>
+                          ${
+                            n.targetType === 'exam'
+                              ? `<button type="button" data-dash-open-exam="${esc(n.examId || '')}" class="shrink-0 px-3 py-1.5 rounded-xl font-extrabold text-[11px] ${btnMap[n.severity] || btnMap.info}">${esc(n.actionLabel || 'Buka Ulangan')}</button>`
+                              : `<button type="button" data-dash-open-mod="${esc(n.moduleId || '')}" data-dash-open-course="${esc(n.courseId || '')}" class="shrink-0 px-3 py-1.5 rounded-xl font-extrabold text-[11px] ${btnMap[n.severity] || btnMap.info}">${esc(n.actionLabel || 'Buka Modul')}</button>`
+                          }
+                        </div>
+                      `).join('')}
+                    </div>`
+              }
+            </div>
+          `;
+        })()}
 
         <!-- KPI Progres Keseluruhan -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -3300,6 +3485,18 @@
     document.querySelectorAll('[data-dash-group-report]').forEach((b) => {
       b.addEventListener('click', () => window.PeerAssessment && window.PeerAssessment.openGroupReport && window.PeerAssessment.openGroupReport(dashHost(), b.getAttribute('data-dash-group-report'), false));
     });
+    document.querySelectorAll('[data-dash-open-exam]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const eid = b.getAttribute('data-dash-open-exam') || '';
+        if (window.StudentOutcomes && window.StudentOutcomes.selectExam && eid) {
+          window.StudentOutcomes.selectExam(eid);
+        }
+        state.stuNav = 'ulangan';
+        state.activeQuiz = null;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        render();
+      });
+    });
 
     // Profile change request form
     const formProfReq = document.getElementById('formProfileChangeRequest');
@@ -4050,6 +4247,7 @@
       { key: 'students', icon: '👥', label: 'Satu Data Siswa', badge: String(state.tStudents.length) },
       { key: 'migration', icon: '🔄', label: 'Migrasi & Naik Jenjang', badge: '' },
       { key: 'modules', icon: '📚', label: 'Semester & Modul', badge: String(state.modules.length) },
+      { key: 'banksoal', icon: '🗃️', label: 'Bank Soal Terpadu', badge: 'BANK' },
       { key: 'peer', icon: '🤝', label: 'Penilaian Sebaya', badge: 'KBC' },
       { key: 'omr', icon: '📝', label: 'Ulangan Harian OMR', badge: 'LJK' },
       { key: 'examgen', icon: '🗂️', label: 'Generator Soal & Kisi-Kisi', badge: 'DOC' },
@@ -4193,11 +4391,13 @@
             ? (window.TeacherDashboard ? window.TeacherDashboard.renderTab({
                 students: state.tStudents,
                 progress: state.tProgress,
+                modules: state.modules,
                 requests: state.tRequests,
                 omrExams: state.tOmrExams,
                 omrScans: state.tOmrScans,
                 remedials: state.tRemedials,
                 uasScores: state.tUasScores,
+                raporConfig: state.tRaporConfig,
                 peerPosts: state.tPeerPosts,
                 peerTasks: state.tPeerTasks,
                 peerTaskSubs: state.tPeerTaskSubs,
@@ -4213,6 +4413,8 @@
             ? renderTeacherMigrationTab()
             : state.tTab === 'modules'
             ? renderTeacherModulesTab()
+            : state.tTab === 'banksoal'
+            ? (window.QuestionBankUi ? window.QuestionBankUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules }) : '')
             : state.tTab === 'peer'
             ? (window.PeerAssessment ? window.PeerAssessment.renderTeacherTab({ user: state.user, students: state.tStudents, modules: state.modules, courses: state.courses }) : '')
             : state.tTab === 'omr'
@@ -4299,7 +4501,7 @@
     const allClasses = Array.from(new Set(state.tStudents.filter((s) => s.jenis !== 'uji_coba' && s.kelas).map((s) => s.kelas))).sort();
     const viewKelas = state.tOtpViewKelas || 'X.A';
     const classStudents = state.tStudents
-      .filter((s) => s.jenis !== 'uji_coba' && (viewKelas === 'ALL_ABCD' ? INITIAL_ABCD_CLASSES.includes(s.kelas) : s.kelas === viewKelas))
+      .filter((s) => s.jenis !== 'uji_coba' && (viewKelas === 'ALL' ? true : viewKelas === 'ALL_ABCD' ? INITIAL_ABCD_CLASSES.includes(s.kelas) : s.kelas === viewKelas))
       .sort((a, b) => (a.kelas === b.kelas ? a.nama.localeCompare(b.nama) : a.kelas.localeCompare(b.kelas)));
 
     return `
@@ -4366,6 +4568,7 @@
             <div class="flex items-center gap-2.5 flex-wrap">
               <label class="text-xs font-extrabold text-slate-700">Tampilkan Kelas:</label>
               <select id="otpViewKelasSelect" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-extrabold">
+                <option value="ALL" ${viewKelas === 'ALL' ? 'selected' : ''}>Seluruh ${allClasses.length} Kelas (Semua Rombel)</option>
                 <option value="ALL_ABCD" ${viewKelas === 'ALL_ABCD' ? 'selected' : ''}>Seluruh X, XI, XII (A, B, C, D — 420 Siswa)</option>
                 ${allClasses.map((k) => `<option value="${esc(k)}" ${viewKelas === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
               </select>
@@ -4451,25 +4654,44 @@
 
   // TAB 1: APPROVAL PENDAFTARAN SISWA & PERMINTAAN GANTI EMAIL / SISWA BARU
   function renderTeacherApprovalTab(pendingList) {
+    const allAppClasses = Array.from(new Set([
+      ...(state.tStudents || []).filter((s) => s.jenis !== 'uji_coba' && s.kelas).map((s) => String(s.kelas).trim().toUpperCase()),
+      ...(state.tRequests || []).map((r) => String(r.kelas || '').trim().toUpperCase()).filter(Boolean)
+    ])).sort();
+    const clsFilter = state.tApprovalFilterKelas || 'all';
+    const filteredPending = pendingList.filter((s) => clsFilter === 'all' || String(s.kelas || '').trim().toUpperCase() === clsFilter);
+    const filteredRequests = (state.tRequests || []).filter((r) => clsFilter === 'all' || String(r.kelas || '').trim().toUpperCase() === clsFilter);
+
     return `
       <div class="space-y-6">
+        <!-- Filter Kelas Approval & Tiket -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="font-extrabold text-slate-800 flex items-center gap-1.5">
+            Filter Kelas Persetujuan &amp; Tiket ${infoBtn('t_approval_kelas_filter')}
+          </div>
+          <select id="tApprovalFilterKelas" class="min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white font-bold">
+            <option value="all" ${clsFilter === 'all' ? 'selected' : ''}>Semua Kelas (${allAppClasses.length})</option>
+            ${allAppClasses.map((k) => `<option value="${esc(k)}" ${clsFilter === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
+          </select>
+        </div>
+
         <!-- Antrean Persetujuan Akun Siswa -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 class="text-base font-extrabold text-slate-900">1. Antrean Persetujuan (Approve) Registrasi Siswa (${pendingList.length})</h3>
+              <h3 class="text-base font-extrabold text-slate-900">1. Antrean Persetujuan (Approve) Registrasi Siswa (${filteredPending.length}${clsFilter !== 'all' ? ` • Kelas ${esc(clsFilter)}` : ''})</h3>
               <p class="text-xs text-slate-500">Periksa kesesuaian nama, NISN, dan email pribadi siswa sebelum memberikan akses aktif.</p>
             </div>
             ${
-              pendingList.length > 0
-                ? `<button type="button" id="btnApproveAllPending" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold">✓ Approve Semua (${pendingList.length} Siswa)</button>`
+              filteredPending.length > 0
+                ? `<button type="button" id="btnApproveAllPending" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold">✓ Approve Semua (${filteredPending.length} Siswa)</button>`
                 : ''
             }
           </div>
 
           ${
-            pendingList.length === 0
-              ? '<div class="p-8 text-center text-xs sm:text-sm text-slate-500">Tidak ada pendaftaran siswa yang menunggu persetujuan saat ini.</div>'
+            filteredPending.length === 0
+              ? '<div class="p-8 text-center text-xs sm:text-sm text-slate-500">Tidak ada pendaftaran siswa yang menunggu persetujuan pada filter kelas ini.</div>'
               : `
             <div class="overflow-x-auto">
               <table class="w-full text-left border-collapse text-xs">
@@ -4483,7 +4705,7 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${pendingList
+                  ${filteredPending
                     .map(
                       (s) => `
                       <tr class="hover:bg-slate-50">
@@ -4519,18 +4741,18 @@
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between">
             <div>
-              <h3 class="text-base font-extrabold text-slate-900">2. Permohonan Konfirmasi Perubahan Email & Siswa Baru (${state.tRequests.length})</h3>
+              <h3 class="text-base font-extrabold text-slate-900">2. Permohonan Konfirmasi Perubahan Email & Siswa Baru (${filteredRequests.length}${clsFilter !== 'all' ? ` • Kelas ${esc(clsFilter)}` : ''})</h3>
               <p class="text-xs text-slate-500">Tiket dari siswa yang namanya sudah terdaftar (ingin ganti email) atau siswa pindahan baru yang belum tercantum di daftar kelas.</p>
             </div>
             <button type="button" id="btnAddNewStudentFromApproval" class="px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold">+ Tambah Siswa Baru</button>
           </div>
 
           ${
-            state.tRequests.length === 0
-              ? '<div class="p-8 text-center text-xs sm:text-sm text-slate-500">Belum ada permohonan perubahan email atau pendaftaran siswa baru.</div>'
+            filteredRequests.length === 0
+              ? '<div class="p-8 text-center text-xs sm:text-sm text-slate-500">Belum ada permohonan perubahan email atau pendaftaran siswa baru pada filter kelas ini.</div>'
               : `
             <div class="divide-y divide-slate-100">
-              ${state.tRequests
+              ${filteredRequests
                 .map(
                   (r) => `
                   <div class="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs ${r.status === 'baru' ? 'bg-amber-50/40' : ''}">
@@ -4694,7 +4916,12 @@
   function renderTeacherMigrationTab() {
     const classesList = Array.from(new Set(state.tStudents.map((s) => s.kelas).filter(Boolean))).sort();
     const sourceKelas = state.tMigSourceKelas || classesList[0] || 'X.A';
-    const sourceStudents = state.tStudents.filter((s) => s.kelas === sourceKelas && s.statusSiswa === 'aktif');
+    const migQ = (state.tMigSearch || '').trim().toLowerCase();
+    const sourceStudents = state.tStudents.filter((s) => {
+      if (s.kelas !== sourceKelas || s.statusSiswa !== 'aktif') return false;
+      if (migQ && !`${s.nama} ${s.nisn || ''} ${s.id || ''}`.toLowerCase().includes(migQ)) return false;
+      return true;
+    });
 
     return `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -4717,6 +4944,8 @@
               <input type="text" id="migTargetKelas" placeholder="Ketik kelas tujuan, mis. XI.A" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold uppercase" />
             </div>
           </div>
+
+          <input type="text" id="migStudentSearch" value="${esc(state.tMigSearch || '')}" placeholder="Cari nama, NISN, atau ID siswa di kelas asal..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white" />
 
           <div class="border border-slate-200 rounded-xl max-h-64 overflow-y-auto divide-y divide-slate-100 text-xs">
             <label class="p-2.5 bg-slate-50 flex items-center gap-2 font-extrabold text-slate-700 sticky top-0">
@@ -4881,12 +5110,39 @@
   }
 
   // TAB 4: SEMESTER (GANJIL & GENAP), 25 MODUL & BANK 1.000 SOAL
+  function resolveGradeFromModKelasFilter(val) {
+    const v = String(val || 'all').trim().toUpperCase();
+    if (!v || v === 'ALL') return '';
+    if (v === 'G10' || v === '10') return '10';
+    if (v === 'G11' || v === '11') return '11';
+    if (v === 'G12' || v === '12') return '12';
+    if (/^XII(\.|$)/.test(v)) return '12';
+    if (/^XI(\.|$)/.test(v)) return '11';
+    if (/^X(\.|$)/.test(v)) return '10';
+    return '';
+  }
+
+  function courseMatchesGradeUi(course, targetGrade) {
+    if (!targetGrade) return true;
+    if (!course) return false;
+    const g = String(course.gradeLevel || '').trim();
+    if (g) return g === targetGrade;
+    const hay = `${course.id || ''} ${course.title || ''}`.toUpperCase();
+    if (targetGrade === '12') return /\b12\b|\bXII\b/.test(hay);
+    if (targetGrade === '11') return /\b11\b|\bXI\b/.test(hay);
+    if (targetGrade === '10') return /\b10\b|\bX\b/.test(hay);
+    return true;
+  }
+
   function renderTeacherModulesTab() {
     const selSemObj = state.semesters.find((s) => s.id === state.tModFilterSem);
-    const semCourses = state.courses.filter((c) => courseMatchesSemUi(c, selSemObj, state.tModFilterSem));
+    const modClasses = Array.from(new Set((state.tStudents || []).filter((s) => s.jenis !== 'uji_coba' && s.kelas).map((s) => String(s.kelas).trim().toUpperCase()))).sort();
+    const targetGrade = resolveGradeFromModKelasFilter(state.tModFilterKelas);
+    const semCourses = state.courses.filter((c) => courseMatchesSemUi(c, selSemObj, state.tModFilterSem) && courseMatchesGradeUi(c, targetGrade));
     const filteredMods = state.modules.filter((m) => {
       const course = state.courses.find((c) => c.id === m.courseId);
       if (state.tModFilterSem !== 'all' && course && !courseMatchesSemUi(course, selSemObj, state.tModFilterSem)) return false;
+      if (targetGrade && course && !courseMatchesGradeUi(course, targetGrade)) return false;
       if (state.tModFilterCourse !== 'all' && m.courseId !== state.tModFilterCourse) return false;
       return true;
     });
@@ -4943,6 +5199,13 @@
             <select id="tModSemSelect" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
               <option value="all">Semua Semester (Ganjil & Genap)</option>
               ${state.semesters.map((s) => `<option value="${esc(s.id)}" ${state.tModFilterSem === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+            </select>
+            <select id="tModFilterKelas" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+              <option value="all" ${state.tModFilterKelas === 'all' ? 'selected' : ''}>Semua Kelas (${modClasses.length})</option>
+              <option value="G10" ${state.tModFilterKelas === 'G10' ? 'selected' : ''}>Tingkat X (10)</option>
+              <option value="G11" ${state.tModFilterKelas === 'G11' ? 'selected' : ''}>Tingkat XI (11)</option>
+              <option value="G12" ${state.tModFilterKelas === 'G12' ? 'selected' : ''}>Tingkat XII (12)</option>
+              ${modClasses.map((k) => `<option value="${esc(k)}" ${state.tModFilterKelas === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
             </select>
             <select id="tModCourseSelect" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
               <option value="all">Semua Mapel & Kelas (${semCourses.length} Rombel Mapel)</option>
@@ -5179,15 +5442,15 @@
     const allStu = (state.tStudents || []).filter((s) => s.jenis !== 'uji_coba');
     const allClasses = Array.from(new Set(allStu.map((s) => s.kelas).filter(Boolean))).sort();
     const evaluatedAll = allStu.map((s) => window.LmsActivity.evaluateStudentActivity(s, actMap[s.id], progByStu[s.id] || [], []));
+    const classScopedAll = evaluatedAll.filter((r) => state.tActFilterKelas === 'all' || r.kelas === state.tActFilterKelas);
 
-    const anomalyCount = evaluatedAll.filter((r) => r.isAnomaly).length;
-    const highLowCount = evaluatedAll.filter((r) => r.hasHighScoreLowTime).length;
-    const autoClickCount = evaluatedAll.filter((r) => r.hasAutoClick).length;
-    const normalCount = evaluatedAll.filter((r) => r.statusKey === 'normal').length;
+    const anomalyCount = classScopedAll.filter((r) => r.isAnomaly).length;
+    const highLowCount = classScopedAll.filter((r) => r.hasHighScoreLowTime).length;
+    const autoClickCount = classScopedAll.filter((r) => r.hasAutoClick).length;
+    const normalCount = classScopedAll.filter((r) => r.statusKey === 'normal').length;
 
     const q = (state.tActSearch || '').toLowerCase();
-    const filtered = evaluatedAll.filter((r) => {
-      if (state.tActFilterKelas !== 'all' && r.kelas !== state.tActFilterKelas) return false;
+    const filtered = classScopedAll.filter((r) => {
       if (state.tActFilterStatus === 'anomaly' && !r.isAnomaly) return false;
       else if (state.tActFilterStatus === 'high_score_low_time' && !r.hasHighScoreLowTime) return false;
       else if (state.tActFilterStatus === 'autoclick' && !r.hasAutoClick) return false;
@@ -5381,11 +5644,13 @@
       window.TeacherDashboard.bindEvents({
         students: state.tStudents,
         progress: state.tProgress,
+        modules: state.modules,
         requests: state.tRequests,
         omrExams: state.tOmrExams,
         omrScans: state.tOmrScans,
         remedials: state.tRemedials,
         uasScores: state.tUasScores,
+        raporConfig: state.tRaporConfig,
         peerPosts: state.tPeerPosts,
         peerTasks: state.tPeerTasks,
         peerTaskSubs: state.tPeerTaskSubs,
@@ -5396,7 +5661,14 @@
         render,
         reloadAll: loadTeacherAll,
         openGradeModal: openTeacherGradeModal,
-        goTab: (k) => { state.tTab = k; render(); }
+        goTab: (k) => { state.tTab = k; render(); },
+        goRemedialFor: (kelas, status) => {
+          if (window.StudentOutcomes && window.StudentOutcomes.setTeacherFilters) {
+            window.StudentOutcomes.setTeacherFilters(kelas || 'all', status || 'all');
+          }
+          state.tTab = 'remedial';
+          render();
+        }
       });
     }
     const sbBackdrop = document.getElementById('sidebarBackdrop');
@@ -5431,6 +5703,9 @@
         if (nextTab === 'analisis' && state.tTab !== 'analisis' && window.AnalisisReport) {
           window.AnalisisReport.refresh();
         }
+        if (nextTab === 'banksoal' && state.tTab !== 'banksoal' && window.QuestionBankUi && !window.QuestionBankUi.getState().loaded) {
+          window.QuestionBankUi.refresh();
+        }
         state.tTab = nextTab;
         state.sidebarMobileOpen = false;
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -5452,6 +5727,49 @@
       });
     }
 
+    if (state.tTab === 'banksoal' && window.QuestionBankUi) {
+      window.QuestionBankUi.bindEvents({
+        semesters: state.semesters,
+        courses: state.courses,
+        modules: state.modules,
+        students: state.tStudents,
+        render,
+        showToast,
+        setLoader,
+        openModal,
+        closeModal,
+        navigateToExamGen: (qs, metaHint) => {
+          if (window.ExamGenUi && window.ExamGenUi.loadFromBank) {
+            window.ExamGenUi.loadFromBank(qs, metaHint);
+          }
+          state.tTab = 'examgen';
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          render();
+          showToast(`${qs.length} soal dikirim ke Generator Soal & Kisi-Kisi (siap Word/PDF)!`, 'success');
+        },
+        navigateToOmr: async (qs, metaHint) => {
+          state.tTab = 'omr';
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          const omrHost = {
+            semesters: state.semesters,
+            courses: state.courses,
+            modules: state.modules,
+            students: state.tStudents,
+            render,
+            showToast,
+            setLoader,
+            openModal,
+            closeModal,
+            openBankSoal: () => { state.tTab = 'banksoal'; render(); }
+          };
+          render();
+          if (window.OmrUi && window.OmrUi.openPlanExamWithQuestions) {
+            await window.OmrUi.openPlanExamWithQuestions(omrHost, qs, metaHint);
+          }
+        }
+      });
+    }
+
     if (state.tTab === 'omr' && window.OmrUi) {
       window.OmrUi.bindEvents({
         semesters: state.semesters,
@@ -5462,7 +5780,8 @@
         showToast,
         setLoader,
         openModal,
-        closeModal
+        closeModal,
+        openBankSoal: () => { state.tTab = 'banksoal'; window.scrollTo({ top: 0, behavior: 'smooth' }); render(); }
       });
     }
 
@@ -5473,11 +5792,12 @@
         openModal,
         closeModal,
         showToast,
-        render
+        render,
+        openBankSoal: () => { state.tTab = 'banksoal'; window.scrollTo({ top: 0, behavior: 'smooth' }); render(); }
       });
     }
     if (state.tTab === 'remedial' && window.StudentOutcomes) {
-      window.StudentOutcomes.bindTeacherRemedialEvents({ students: state.tStudents, progress: state.tProgress, showToast, render });
+      window.StudentOutcomes.bindTeacherRemedialEvents({ students: state.tStudents, progress: state.tProgress, showToast, setLoader, render, onDataChanged: loadTeacherAll });
     }
     if (state.tTab === 'rapor' && window.StudentOutcomes) {
       window.StudentOutcomes.bindTeacherRaporEvents({ students: state.tStudents, progress: state.tProgress, showToast, render });
@@ -5573,7 +5893,7 @@
       btnExpOtp.addEventListener('click', () => {
         const vk = state.tOtpViewKelas || 'X.A';
         const list = state.tStudents
-          .filter((s) => s.jenis !== 'uji_coba' && (vk === 'ALL_ABCD' ? INITIAL_ABCD_CLASSES.includes(s.kelas) : s.kelas === vk))
+          .filter((s) => s.jenis !== 'uji_coba' && (vk === 'ALL' ? true : vk === 'ALL_ABCD' ? INITIAL_ABCD_CLASSES.includes(s.kelas) : s.kelas === vk))
           .sort((a, b) => (a.kelas === b.kelas ? a.nama.localeCompare(b.nama) : a.kelas.localeCompare(b.kelas)));
         const rows = [
           ['ID Siswa', 'Kelas', 'Nama Lengkap Siswa', 'JK', 'NISN', 'Kode Akses Sekali Login', 'Status Akun', 'Email Terdaftar', 'No WA'],
@@ -5589,6 +5909,11 @@
     }
 
     // Approval actions
+    document.getElementById('tApprovalFilterKelas')?.addEventListener('change', (e) => {
+      state.tApprovalFilterKelas = e.target.value || 'all';
+      render();
+    });
+
     document.querySelectorAll('[data-approve-one]').forEach((b) => {
       b.addEventListener('click', async () => {
         const id = b.getAttribute('data-approve-one');
@@ -5603,7 +5928,11 @@
     const btnApproveAll = document.getElementById('btnApproveAllPending');
     if (btnApproveAll) {
       btnApproveAll.addEventListener('click', async () => {
-        const ids = state.tStudents.filter((s) => s.accountStatus === 'menunggu').map((s) => s.id);
+        const clsFilter = state.tApprovalFilterKelas || 'all';
+        const ids = state.tStudents
+          .filter((s) => s.accountStatus === 'menunggu' && (clsFilter === 'all' || String(s.kelas || '').trim().toUpperCase() === clsFilter))
+          .map((s) => s.id);
+        if (!ids.length) return showToast('Tidak ada siswa menunggu approval pada filter kelas ini.', 'warning');
         const res = await window.LmsApi.callApi('t_approve', { ids, acceptClass: true });
         if (!res || !res.ok) return showToast((res && res.error) || 'Gagal.', 'error');
         await loadTeacherAll();
@@ -5746,7 +6075,16 @@
 
     // Tab 3: Migration
     const migSrc = document.getElementById('migSelectSource');
-    if (migSrc) migSrc.addEventListener('change', (e) => { state.tMigSourceKelas = e.target.value; render(); });
+    if (migSrc) migSrc.addEventListener('change', (e) => { state.tMigSourceKelas = e.target.value; state.tMigSearch = ''; render(); });
+    const migSearchInp = document.getElementById('migStudentSearch');
+    if (migSearchInp) {
+      migSearchInp.addEventListener('input', (e) => {
+        state.tMigSearch = e.target.value;
+        render();
+        const el = document.getElementById('migStudentSearch');
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      });
+    }
 
     const migAll = document.getElementById('migCheckAll');
     if (migAll) {
@@ -5874,7 +6212,9 @@
     }
 
     const modSemSel = document.getElementById('tModSemSelect');
-    if (modSemSel) modSemSel.addEventListener('change', (e) => { state.tModFilterSem = e.target.value; render(); });
+    if (modSemSel) modSemSel.addEventListener('change', (e) => { state.tModFilterSem = e.target.value; state.tModFilterCourse = 'all'; render(); });
+    const modKelasSel = document.getElementById('tModFilterKelas');
+    if (modKelasSel) modKelasSel.addEventListener('change', (e) => { state.tModFilterKelas = e.target.value || 'all'; state.tModFilterCourse = 'all'; render(); });
     const modCourseSel = document.getElementById('tModCourseSelect');
     if (modCourseSel) modCourseSel.addEventListener('change', (e) => { state.tModFilterCourse = e.target.value; render(); });
 
@@ -5906,7 +6246,10 @@
     const btnBatchAi = document.getElementById('btnBatchGradeAi');
     if (btnBatchAi) {
       btnBatchAi.addEventListener('click', async () => {
-        const list = state.tProgress.filter((p) => state.tGradeFilterCourse === 'all' || p.courseId === state.tGradeFilterCourse);
+        const list = state.tProgress.filter((p) =>
+          (state.tGradeFilterCourse === 'all' || p.courseId === state.tGradeFilterCourse) &&
+          (!state.tGradeFilterKelas || state.tGradeFilterKelas === 'all' || p.studentClass === state.tGradeFilterKelas)
+        );
         if (!list.length) return;
         if (!confirm(`Jalankan penilaian AI (Rubrik + Kesungguhan & Niat Siswa) untuk ${list.length} pengerjaan modul yang tampil?`)) return;
         let okCount = 0;
@@ -5946,9 +6289,12 @@
     const btnBulkMods = document.getElementById('btnBulkEditModules');
     if (btnBulkMods) {
       btnBulkMods.addEventListener('click', () => {
+        const selSemObjBulk = state.semesters.find((s) => s.id === state.tModFilterSem);
+        const targetGradeBulk = resolveGradeFromModKelasFilter(state.tModFilterKelas);
         const filteredMods = state.modules.filter((m) => {
           const course = state.courses.find((c) => c.id === m.courseId);
-          if (state.tModFilterSem !== 'all' && course && course.semesterId !== state.tModFilterSem) return false;
+          if (state.tModFilterSem !== 'all' && course && !courseMatchesSemUi(course, selSemObjBulk, state.tModFilterSem)) return false;
+          if (targetGradeBulk && course && !courseMatchesGradeUi(course, targetGradeBulk)) return false;
           if (state.tModFilterCourse !== 'all' && m.courseId !== state.tModFilterCourse) return false;
           return true;
         });
@@ -7285,7 +7631,7 @@
 
   function printOneTimeCards(viewKelas) {
     const list = state.tStudents
-      .filter((s) => s.jenis !== 'uji_coba' && s.oneTimeCodePlain && (viewKelas === 'ALL_ABCD' ? INITIAL_ABCD_CLASSES.includes(s.kelas) : s.kelas === viewKelas))
+      .filter((s) => s.jenis !== 'uji_coba' && s.oneTimeCodePlain && (viewKelas === 'ALL' ? true : viewKelas === 'ALL_ABCD' ? INITIAL_ABCD_CLASSES.includes(s.kelas) : s.kelas === viewKelas))
       .sort((a, b) => (a.kelas === b.kelas ? a.nama.localeCompare(b.nama) : a.kelas.localeCompare(b.kelas)));
 
     if (!list.length) {
@@ -7334,19 +7680,36 @@
   }
 
   function exportStudentsCsv() {
+    const q = (state.tSearchQuery || '').trim().toLowerCase();
+    const filtered = state.tStudents.filter((s) => {
+      if (state.tFilterGrade !== 'all' && String(s.gradeLevel) !== state.tFilterGrade) return false;
+      if (state.tFilterKelas !== 'all' && s.kelas !== state.tFilterKelas) return false;
+      if (state.tFilterAccStatus !== 'all' && s.accountStatus !== state.tFilterAccStatus) return false;
+      if (q) {
+        const hay = `${s.nama} ${s.nisn || ''} ${s.nism || ''} ${s.email || ''} ${s.kelas || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const clsTag = state.tFilterKelas !== 'all' ? state.tFilterKelas.replace(/[^A-Z0-9]/gi, '_') : (state.tFilterGrade !== 'all' ? `Tingkat_${state.tFilterGrade}` : 'Semua_Kelas');
     const rows = [
       ['ID', 'NISN', 'NISM', 'Nama', 'JK', 'Kelas', 'Tingkat', 'StatusSiswa', 'Email', 'HP', 'StatusAkun', 'Mapel'],
-      ...state.tStudents.map((s) => [s.id, s.nisn, s.nism, s.nama, s.jk, s.kelas, s.gradeLevel, s.statusSiswa, s.email, s.phone, s.accountStatus, (s.mapel || []).join('|')])
+      ...filtered.map((s) => [s.id, s.nisn, s.nism, s.nama, s.jk, s.kelas, s.gradeLevel, s.statusSiswa, s.email, s.phone, s.accountStatus, (s.mapel || []).join('|')])
     ];
-    downloadCsv(`SatuData_Siswa_MAN1Muba_${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    downloadCsv(`SatuData_Siswa_${clsTag}_MAN1Muba_${new Date().toISOString().slice(0, 10)}.csv`, rows);
   }
 
   function exportGradesCsv() {
+    const filtered = state.tProgress.filter((p) =>
+      (state.tGradeFilterCourse === 'all' || p.courseId === state.tGradeFilterCourse) &&
+      (!state.tGradeFilterKelas || state.tGradeFilterKelas === 'all' || p.studentClass === state.tGradeFilterKelas)
+    );
+    const clsTag = state.tGradeFilterKelas && state.tGradeFilterKelas !== 'all' ? state.tGradeFilterKelas.replace(/[^A-Z0-9]/gi, '_') : 'Semua_Kelas';
     const rows = [
       ['ID Siswa', 'Nama Siswa', 'Kelas', 'Modul', 'PreTest (0%)', 'Refleksi', 'Mandiri', 'Proyek', 'Tes 30 Soal', 'Nilai Akhir', 'Predikat', 'Lulus', 'Penilai'],
-      ...state.tProgress.map((p) => [p.siswaId, p.studentName, p.studentClass, p.moduleId, p.pretestBest, p.reflectionScore, p.independentScore, p.projectScore, p.finalBest, p.totalScore, p.predicate, p.passed ? 'LULUS' : 'BELUM', p.gradedBy])
+      ...filtered.map((p) => [p.siswaId, p.studentName, p.studentClass, p.moduleId, p.pretestBest, p.reflectionScore, p.independentScore, p.projectScore, p.finalBest, p.totalScore, p.predicate, p.passed ? 'LULUS' : 'BELUM', p.gradedBy])
     ];
-    downloadCsv(`Rekap_Nilai_LMS_MAN1Muba_${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    downloadCsv(`Rekap_Nilai_LMS_${clsTag}_MAN1Muba_${new Date().toISOString().slice(0, 10)}.csv`, rows);
   }
 
   document.addEventListener('DOMContentLoaded', initApp);

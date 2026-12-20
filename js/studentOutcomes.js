@@ -40,7 +40,8 @@
     // Teacher state
     tLoaded: false,
     tSubmissions: [],
-    tFilterKelas: 'all'
+    tFilterKelas: 'all',
+    tFilterRemStatus: 'all'
   };
 
   const QUICK_FEEDBACK_CHIPS = [
@@ -70,6 +71,101 @@
   }
   function norm(s) { return String(s == null ? '' : s).trim(); }
 
+  function getRemedialStatusBucket(status) {
+    const st = norm(status);
+    if (st === 'perlu_revisi') return 'perlu_revisi';
+    if (st === 'disetujui_guru') return 'disetujui_guru';
+    return 'need_review';
+  }
+
+  function getRemedialStatusMeta(status) {
+    const bucket = getRemedialStatusBucket(status);
+    if (bucket === 'disetujui_guru') {
+      return { bucket, label: '✅ Sudah Ditinjau / Disetujui', cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300' };
+    }
+    if (bucket === 'perlu_revisi') {
+      return { bucket, label: '↩ Perlu Revisi', cls: 'bg-rose-100 text-rose-900 border border-rose-300' };
+    }
+    return { bucket, label: '⏳ Perlu Penilaian', cls: 'bg-amber-100 text-amber-900 border border-amber-300' };
+  }
+
+  function selectExam(examId) {
+    soState.selectedExamId = examId || '';
+  }
+
+  function setTeacherFilters(kelas, status) {
+    soState.tFilterKelas = kelas || 'all';
+    soState.tFilterRemStatus = status || 'all';
+  }
+
+  function getStudentNotifications() {
+    const kktp = Number((soState.raporConfig && soState.raporConfig.kktp) || 75);
+    const items = [];
+    const results = soState.results || [];
+    const rems = soState.remedialSubmissions || [];
+    const remByExam = {};
+    rems.forEach((r) => {
+      if (!r || !r.examId) return;
+      if (!remByExam[r.examId]) remByExam[r.examId] = r;
+    });
+
+    rems.forEach((r) => {
+      const bucket = getRemedialStatusBucket(r.status);
+      const exTitle = r.examTitle || r.examId || 'Ulangan';
+      const optLbl = r.optionLabel || r.optionType || 'Tugas';
+      if (bucket === 'perlu_revisi') {
+        items.push({
+          severity: 'urgent',
+          category: 'remedial_revisi',
+          title: '↩ Tugas Remedial/Pengayaan Perlu Revisi',
+          detail: `${exTitle} • ${optLbl}`,
+          feedback: r.teacherFeedback || r.aiFeedback || 'Mohon perbaiki dan lengkapi kembali tugas Anda.',
+          examId: r.examId || '',
+          actionLabel: '✏️ Perbaiki Sekarang'
+        });
+      } else if (bucket === 'need_review') {
+        items.push({
+          severity: 'info',
+          category: 'remedial_pending',
+          title: '⏳ Remedial/Pengayaan Menunggu Penilaian Guru',
+          detail: `${exTitle} • ${optLbl} • Skor Sementara: ${r.cappedScore ?? r.rawAiScore ?? '-'}`,
+          feedback: r.teacherFeedback || '',
+          examId: r.examId || '',
+          actionLabel: 'Lihat Status'
+        });
+      } else if (bucket === 'disetujui_guru') {
+        items.push({
+          severity: 'success',
+          category: 'remedial_approved',
+          title: '✅ Remedial/Pengayaan Sudah Ditinjau & Disetujui',
+          detail: `${exTitle} • ${optLbl} • Nilai Akhir Diakui: ${r.cappedScore ?? r.finalExamScore ?? '-'}`,
+          feedback: r.teacherFeedback || '',
+          examId: r.examId || '',
+          actionLabel: 'Lihat Hasil'
+        });
+      }
+    });
+
+    results.forEach((res) => {
+      const finalScore = res.remedial ? Number(res.remedial.finalExamScore ?? res.totalScore ?? 0) : Number(res.totalScore ?? 0);
+      const matchedRem = remByExam[res.examId] || res.remedial || null;
+      const isRev = matchedRem && getRemedialStatusBucket(matchedRem.status) === 'perlu_revisi';
+      if (finalScore < kktp && !isRev) {
+        items.push({
+          severity: 'warning',
+          category: 'omr_below_kkm',
+          title: `📉 Nilai Ulangan Di Bawah KKM (${kktp})`,
+          detail: `${res.examTitle || res.examId} • Nilai: ${finalScore} (${matchedRem ? `Status remedial: ${getRemedialStatusMeta(matchedRem.status).label}` : 'Belum mengajukan remedial'})`,
+          feedback: '',
+          examId: res.examId || '',
+          actionLabel: '🩹 Ajukan / Cek Remedial'
+        });
+      }
+    });
+
+    return items;
+  }
+
   function reset() {
     soState.loadedUserId = '';
     soState.stuLoaded = false;
@@ -82,6 +178,8 @@
     soState.reviseTargetId = '';
     soState.tLoaded = false;
     soState.tSubmissions = [];
+    soState.tFilterKelas = 'all';
+    soState.tFilterRemStatus = 'all';
   }
 
   async function ensureStudentLoaded(host, force) {
@@ -1002,7 +1100,11 @@
       return `<div class="bg-white rounded-2xl border p-10 text-center text-xs font-bold text-emerald-800">Memuat Daftar Pengajuan Remedial &amp; Pengayaan Siswa...</div>`;
     }
     const cfg = soState.raporConfig;
-    const list = (soState.tSubmissions || []).filter((s) => soState.tFilterKelas === 'all' || s.kelas === soState.tFilterKelas);
+    const classList = (soState.tSubmissions || []).filter((s) => soState.tFilterKelas === 'all' || s.kelas === soState.tFilterKelas);
+    const cntNeedReview = classList.filter((s) => getRemedialStatusBucket(s.status) === 'need_review').length;
+    const cntRevise = classList.filter((s) => getRemedialStatusBucket(s.status) === 'perlu_revisi').length;
+    const cntApproved = classList.filter((s) => getRemedialStatusBucket(s.status) === 'disetujui_guru').length;
+    const list = classList.filter((s) => soState.tFilterRemStatus === 'all' || getRemedialStatusBucket(s.status) === soState.tFilterRemStatus);
     const classes = Array.from(new Set([
       ...(host.students || []).filter((s) => s.jenis !== 'uji_coba' && s.kelas).map((s) => s.kelas),
       ...(soState.tSubmissions || []).map((s) => s.kelas).filter(Boolean)
@@ -1025,12 +1127,18 @@
               <option value="all">Semua Kelas (${soState.tSubmissions.length})</option>
               ${classes.map((k) => `<option value="${esc(k)}" ${soState.tFilterKelas === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
             </select>
+            <select id="tRemFilterStatus" class="min-h-[38px] px-3 py-2 rounded-xl bg-white text-slate-900 font-bold">
+              <option value="all" ${soState.tFilterRemStatus === 'all' ? 'selected' : ''}>Semua Status (${classList.length})</option>
+              <option value="need_review" ${soState.tFilterRemStatus === 'need_review' ? 'selected' : ''}>⏳ Perlu Penilaian (${cntNeedReview})</option>
+              <option value="perlu_revisi" ${soState.tFilterRemStatus === 'perlu_revisi' ? 'selected' : ''}>↩ Perlu Revisi (${cntRevise})</option>
+              <option value="disetujui_guru" ${soState.tFilterRemStatus === 'disetujui_guru' ? 'selected' : ''}>✅ Sudah Ditinjau (${cntApproved})</option>
+            </select>
           </div>
         </div>
 
         <div class="grid grid-cols-3 gap-3">
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-slate-500 font-semibold">Total Pengajuan</div>
+            <div class="text-slate-500 font-semibold">Total Pengajuan (Terfilter)</div>
             <div class="text-2xl font-extrabold text-slate-900 mt-1">${list.length}</div>
           </div>
           <div class="bg-white p-4 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-sm">
@@ -1041,6 +1149,20 @@
             <div class="text-indigo-800 font-semibold">Pengajuan Pengayaan</div>
             <div class="text-2xl font-extrabold text-indigo-700 mt-1">${pengCnt}</div>
           </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-sm flex flex-wrap items-center gap-2">
+          <span class="px-2 font-extrabold text-slate-600 flex items-center gap-1">Filter Status ${info('t_rem_status_filter')}:</span>
+          ${[
+            ['all', `Semua (${classList.length})`, 'bg-slate-900 text-white border-slate-900', 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'],
+            ['need_review', `⏳ Perlu Penilaian (${cntNeedReview})`, 'bg-amber-600 text-white border-amber-600', 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'],
+            ['perlu_revisi', `↩ Perlu Revisi (${cntRevise})`, 'bg-rose-600 text-white border-rose-600', 'bg-rose-50 text-rose-900 border-rose-200 hover:bg-rose-100'],
+            ['disetujui_guru', `✅ Sudah Ditinjau (${cntApproved})`, 'bg-emerald-700 text-white border-emerald-700', 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100']
+          ].map(([key, lbl, actCls, idleCls]) => `
+            <button type="button" data-trem-status-filter="${key}" class="min-h-[34px] px-3 py-1.5 rounded-xl border font-extrabold transition ${soState.tFilterRemStatus === key ? actCls + ' shadow-sm' : idleCls}">
+              ${lbl}
+            </button>
+          `).join('')}
         </div>
 
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -1066,11 +1188,17 @@
 
         ${
           list.length === 0
-            ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-slate-400">Belum ada pengajuan remedial atau pengayaan online dari siswa.</div>`
+            ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-slate-400">Tidak ada pengajuan pada filter kelas &amp; status ini.</div>`
             : `<div class="space-y-3">
                 ${list
-                  .map(
-                    (s) => `
+                  .map((s) => {
+                    const sm = getRemedialStatusMeta(s.status);
+                    const fbBoxCls = sm.bucket === 'perlu_revisi'
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : sm.bucket === 'disetujui_guru'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900';
+                    return `
                   <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
                     <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
                       <div>
@@ -1078,7 +1206,7 @@
                           <input type="checkbox" class="tRemCheck rounded text-emerald-700 mr-1" value="${esc(s.id)}" />
                           <span class="px-2.5 py-0.5 rounded-full font-extrabold text-[10.5px] ${s.mode === 'pengayaan' ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-900'}">${s.mode === 'pengayaan' ? '🌟 PENGAYAAN' : '🔧 REMEDIAL'}</span>
                           <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10.5px]">${esc(s.optionLabel || s.optionType)}</span>
-                          <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">${esc(s.status || 'dinilai_ai')}</span>
+                          <span class="px-2 py-0.5 rounded-full font-extrabold text-[10px] ${sm.cls}">${esc(sm.label)}</span>
                         </div>
                         <div class="font-extrabold text-sm text-slate-900 mt-1">${esc(s.studentName)} <span class="text-slate-500 font-semibold">(${esc(s.kelas)})</span></div>
                         <div class="text-[11px] text-slate-500">Ujian: <strong>${esc(s.examTitle || s.examId)}</strong>${s.fileName ? ` • Lampiran: <strong>${esc(s.fileName)}</strong>` : ''}</div>
@@ -1104,6 +1232,11 @@
                     </div>
 
                     <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 leading-relaxed whitespace-pre-wrap">${esc(s.submissionText || '(Tidak ada teks)')}</div>
+                    ${
+                      s.teacherFeedback
+                        ? `<div class="p-2.5 rounded-xl border ${fbBoxCls} text-[11px]"><strong>📝 Catatan Guru Sebelumnya:</strong> ${esc(s.teacherFeedback)}</div>`
+                        : ''
+                    }
                     ${
                       s.fileUrl && /^data:image\//i.test(s.fileUrl)
                         ? `<div class="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-200 flex items-center gap-3"><img src="${s.fileUrl}" alt="Lampiran" class="w-20 h-20 object-cover rounded-lg border" /><div class="text-[11px] font-bold text-emerald-900">📎 ${esc(s.fileName || 'Lampiran Gambar')}</div></div>`
@@ -1158,8 +1291,8 @@
                       </button>
                     </div>
                   </div>
-                `
-                  )
+                `;
+                  })
                   .join('')}
               </div>`
         }
@@ -1173,12 +1306,25 @@
       soState.tFilterKelas = e.target.value;
       host.render();
     });
+    document.getElementById('tRemFilterStatus')?.addEventListener('change', (e) => {
+      soState.tFilterRemStatus = e.target.value;
+      host.render();
+    });
+    document.querySelectorAll('[data-trem-status-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        soState.tFilterRemStatus = btn.getAttribute('data-trem-status-filter') || 'all';
+        host.render();
+      });
+    });
     document.getElementById('tRemCheckAll')?.addEventListener('change', (e) => {
       const chk = e.target.checked;
       document.querySelectorAll('.tRemCheck').forEach((c) => { c.checked = chk; });
     });
     const runBulkApprove = async (mode) => {
-      const list = (soState.tSubmissions || []).filter((s) => soState.tFilterKelas === 'all' || s.kelas === soState.tFilterKelas);
+      const list = (soState.tSubmissions || []).filter((s) =>
+        (soState.tFilterKelas === 'all' || s.kelas === soState.tFilterKelas) &&
+        (soState.tFilterRemStatus === 'all' || getRemedialStatusBucket(s.status) === soState.tFilterRemStatus)
+      );
       const checkedIds = Array.from(document.querySelectorAll('.tRemCheck:checked')).map((c) => c.value);
       const targets = checkedIds.length ? list.filter((s) => checkedIds.includes(s.id)) : list;
       if (!targets.length) return host.showToast('Tidak ada pengajuan untuk di-approve.', 'warning');
@@ -1196,11 +1342,13 @@
           : mode === 'target'
           ? (s.targetScore !== '' && s.targetScore !== undefined ? Number(s.targetScore) : Number(s.cappedScore || 75))
           : Number(s.cappedScore || s.rawAiScore || 75);
-        const res = await window.LmsApi.callApi('t_overrideRemedial', { id: s.id, cappedScore: Math.max(0, Math.min(98, sc)), status: 'disetujui_guru' });
+        const fb = norm(document.getElementById('tRemFeedback_' + s.id)?.value || '');
+        const res = await window.LmsApi.callApi('t_overrideRemedial', { id: s.id, cappedScore: Math.max(0, Math.min(98, sc)), status: 'disetujui_guru', teacherFeedback: fb || undefined });
         if (res && res.ok) okCnt++;
       }
       host.setLoader(false);
       await ensureTeacherLoaded(host, true);
+      if (host.onDataChanged) await host.onDataChanged();
       host.showToast(`${okCnt} pengajuan berhasil disetujui!`, 'success');
       host.render();
     };
@@ -1230,6 +1378,7 @@
         });
         if (!res || !res.ok) return host.showToast((res && res.error) || 'Gagal mengembalikan tugas.', 'error');
         await ensureTeacherLoaded(host, true);
+        if (host.onDataChanged) await host.onDataChanged();
         host.showToast('Tugas dikembalikan ke siswa untuk diperbaiki!', 'info');
         host.render();
       });
@@ -1238,13 +1387,16 @@
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-trem-approve-target');
         const targetVal = Number(btn.getAttribute('data-target-val') || 75);
+        const fb = norm(document.getElementById('tRemFeedback_' + id)?.value || '');
         const res = await window.LmsApi.callApi('t_overrideRemedial', {
           id,
           cappedScore: targetVal,
-          status: 'disetujui_guru'
+          status: 'disetujui_guru',
+          teacherFeedback: fb || undefined
         });
         if (!res || !res.ok) return host.showToast((res && res.error) || 'Gagal menyetujui target.', 'error');
         await ensureTeacherLoaded(host, true);
+        if (host.onDataChanged) await host.onDataChanged();
         host.showToast(`Target nilai siswa (${targetVal}) disetujui!`, 'success');
         host.render();
       });
@@ -1253,13 +1405,16 @@
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-trem-save');
         const scoreVal = Number(document.getElementById('tRemScore_' + id)?.value || 75);
+        const fb = norm(document.getElementById('tRemFeedback_' + id)?.value || '');
         const res = await window.LmsApi.callApi('t_overrideRemedial', {
           id,
           cappedScore: scoreVal,
-          status: 'disetujui_guru'
+          status: 'disetujui_guru',
+          teacherFeedback: fb || undefined
         });
         if (!res || !res.ok) return host.showToast((res && res.error) || 'Gagal menyimpan.', 'error');
         await ensureTeacherLoaded(host, true);
+        if (host.onDataChanged) await host.onDataChanged();
         host.showToast(`Nilai remedial/pengayaan diperbarui menjadi ${scoreVal}!`, 'success');
         host.render();
       });
@@ -1268,6 +1423,10 @@
 
   window.StudentOutcomes = {
     reset,
+    ensureStudentLoaded,
+    selectExam,
+    setTeacherFilters,
+    getStudentNotifications,
     renderStudentExamsTab,
     bindStudentExamsEvents,
     renderStudentRaporTab,

@@ -41,17 +41,45 @@
       return window.DemoBackend.dispatch(action, fullPayload);
     }
 
-    const response = await fetch(gasUrl, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(fullPayload)
-    });
+    const maxAttempts = 4;
+    let lastErr = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const response = await fetch(gasUrl, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(fullPayload)
+        });
 
-    if (!response.ok) {
-      throw new Error(`Koneksi server gagal (HTTP ${response.status}).`);
+        if (response.status === 429 || response.status >= 500) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        if (!response.ok) {
+          throw new Error(`Koneksi server gagal (HTTP ${response.status}).`);
+        }
+        const json = await response.json();
+        // Jika GAS mengembalikan pesan sibuk/antrean lock, coba ulang otomatis dengan jitter
+        if (json && json.ok === false && /sibuk|padat|lock|timeout|exceeded/i.test(String(json.error || '')) && attempt < maxAttempts - 1) {
+          const waitMs = Math.round(500 * Math.pow(2, attempt) + Math.random() * 450);
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        return json;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts - 1) {
+          const waitMs = Math.round(500 * Math.pow(2, attempt) + Math.random() * 450);
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+      }
     }
-    return await response.json();
+    const msg = String((lastErr && lastErr.message) || '');
+    if (/429|5\d\d|sibuk|padat|lock|timeout|exceeded|failed to fetch|network/i.test(msg)) {
+      throw new Error('Sabar ya, lagi banyak teman kamu yang akses di waktu bersamaan. Lain kali yuk segerakan selesaikan lebih awal biar nggak antre dan macet begini 😊. Silakan klik kirim ulang beberapa detik lagi.');
+    }
+    throw lastErr || new Error('Sabar ya, lagi banyak teman kamu yang akses di waktu bersamaan. Lain kali yuk segerakan selesaikan lebih awal biar nggak macet begini.');
   }
 
   async function testGasUrl(testUrl) {

@@ -59,7 +59,16 @@
     lastPracticeResult: null,
 
     // Teacher & Shared Responsive Sidebar workspace
-    tTab: 'onetime', // 'onetime' | 'approval' | 'students' | 'migration' | 'modules' | 'omr' | 'analisis' | 'grades' | 'settings'
+    tTab: 'dashboard', // 'dashboard' | 'onetime' | 'approval' | 'students' | 'migration' | 'modules' | 'omr' | 'analisis' | 'grades' | 'settings'
+    tOmrExams: [],
+    tOmrScans: [],
+    tRemedials: [],
+    tUasScores: {},
+    tRaporConfig: {},
+    tPeerPosts: [],
+    tPeerTasks: [],
+    tPeerTaskSubs: [],
+    tPeerReviews: [],
     tSidebarCollapsed: (function () { try { return localStorage.getItem('lms_t_sidebar_collapsed') === '1'; } catch (e) { return false; } })(),
     sidebarMobileOpen: false,
     tOtpSelectedClasses: [...INITIAL_ABCD_CLASSES],
@@ -72,6 +81,11 @@
     tRequests: [],
     tProgress: [],
     tOverrides: [],
+    tActivities: [],
+    tActFilterKelas: 'all',
+    tActFilterStatus: 'all',
+    tActSearch: '',
+    studentActivity: null,
     tFilterGrade: 'all',
     tFilterKelas: 'all',
     tFilterAccStatus: 'all',
@@ -365,6 +379,10 @@
     `;
   }
 
+  function infoBtn(key, variant) {
+    return window.LmsInfoTip ? window.LmsInfoTip.btn(key, variant) : '';
+  }
+
   function fmtDate(iso) {
     if (!iso) return '-';
     try {
@@ -444,6 +462,9 @@
     }
 
     document.getElementById('btnLogout').addEventListener('click', () => {
+      if (window.LmsActivity) window.LmsActivity.stop();
+      if (window.StudentOutcomes && window.StudentOutcomes.reset) window.StudentOutcomes.reset();
+      if (window.TeacherDashboard && window.TeacherDashboard.reset) window.TeacherDashboard.reset();
       saveSession(null, '');
       state.activeQuiz = null;
       state.lastQuizResult = null;
@@ -483,9 +504,11 @@
           await loadStudentBootstrap();
         }
       } else {
-        saveSession(null, '');
+        if (window.LmsActivity) window.LmsActivity.stop();
+      saveSession(null, '');
       }
     } catch (e) {
+      if (window.LmsActivity) window.LmsActivity.stop();
       saveSession(null, '');
     }
     syncHeader();
@@ -494,6 +517,7 @@
   async function loadStudentBootstrap() {
     const res = await window.LmsApi.callApi('bootstrap');
     if (!res || !res.ok) {
+      if (window.LmsActivity) window.LmsActivity.stop();
       saveSession(null, '');
       showToast((res && res.error) || 'Sesi berakhir.', 'warning');
       return;
@@ -506,12 +530,27 @@
     state.semesters = res.semesters || [];
     state.myRequests = res.myRequests || [];
     state.practiceHistory = res.practiceHistory || [];
+    state.studentActivity = res.activity || null;
+    if (window.LmsActivity) {
+      window.LmsActivity.start({
+        getUser: () => state.user,
+        getTab: () => state.stuNav || 'dashboard',
+        onAutoClickWarn: (flag) => showToast(`Peringatan: Aktivitas klik tidak wajar (${flag}) terdeteksi. Hitungan jam aktif dijeda 30 detik.`, 'warning'),
+        onSynced: (act) => { state.studentActivity = act; }
+      });
+    }
+    if (window.PeerAssessment && window.PeerAssessment.ensureStudentData) {
+      try {
+        await window.PeerAssessment.ensureStudentData({ user: state.user, modules: state.modules, courses: state.courses });
+      } catch (e) {}
+    }
     ensureStudentSelection();
   }
 
   async function loadTeacherAll() {
     const b = await window.LmsApi.callApi('t_bootstrap');
     if (!b || !b.ok) {
+      if (window.LmsActivity) window.LmsActivity.stop();
       saveSession(null, '');
       showToast((b && b.error) || 'Sesi guru berakhir.', 'warning');
       return;
@@ -523,23 +562,59 @@
     state.semesters = b.semesters || [];
     state.courses = b.courses || [];
     state.modules = b.modules || [];
+    state.tActivities = b.activities || [];
     state.info = b.info || state.info;
+    // Pastikan filter semester di tab Semester & Modul selalu valid atau mengikuti semester aktif
+    if (state.tModFilterSem !== 'all' && !state.semesters.some((s) => s.id === state.tModFilterSem)) {
+      const actSem = state.semesters.find((s) => s.status === 'aktif');
+      state.tModFilterSem = actSem ? actSem.id : 'all';
+    }
 
-    const [stRes, rqRes, prRes, ovRes] = await Promise.all([
+    const [stRes, rqRes, prRes, ovRes, omrRes, remRes, peerRes] = await Promise.all([
       window.LmsApi.callApi('t_students'),
       window.LmsApi.callApi('t_requests'),
       window.LmsApi.callApi('t_progress'),
-      window.LmsApi.callApi('t_moduleOverrides')
+      window.LmsApi.callApi('t_moduleOverrides'),
+      window.LmsApi.callApi('t_omrList').catch(() => null),
+      window.LmsApi.callApi('t_remedialList').catch(() => null),
+      window.LmsApi.callApi('t_peerBootstrap').catch(() => null)
     ]);
     if (stRes && stRes.ok) state.tStudents = stRes.students || [];
     if (rqRes && rqRes.ok) state.tRequests = rqRes.requests || [];
     if (prRes && prRes.ok) state.tProgress = prRes.progress || [];
     if (ovRes && ovRes.ok) state.tOverrides = ovRes.overrides || [];
+    if (omrRes && omrRes.ok) {
+      state.tOmrExams = omrRes.exams || [];
+      state.tOmrScans = omrRes.scans || [];
+    }
+    if (remRes && remRes.ok) {
+      state.tRemedials = remRes.submissions || [];
+      state.tUasScores = remRes.uasScores || {};
+      state.tRaporConfig = remRes.raporConfig || {};
+    }
+    if (peerRes && peerRes.ok) {
+      state.tPeerPosts = peerRes.posts || [];
+      state.tPeerTasks = peerRes.tasks || [];
+      state.tPeerTaskSubs = peerRes.taskSubs || [];
+      state.tPeerReviews = peerRes.reviews || [];
+    }
   }
 
   function syncHeader() {
     document.getElementById('navPortalTitle').textContent = state.info.portalTitle || 'LMS Akidah Akhlak & Fikih';
-    document.getElementById('navSemesterBadge').textContent = state.info.activeSemester || 'TP 2026/2027';
+    const navSemBadge = document.getElementById('navSemesterBadge');
+    if (navSemBadge) {
+      const isGuru = Boolean(state.user && state.user.role === 'guru');
+      navSemBadge.textContent = (isGuru ? '🔄 ' : '') + (state.info.activeSemester || 'TP 2026/2027') + (isGuru ? ' ▾' : '');
+      navSemBadge.style.cursor = isGuru ? 'pointer' : 'default';
+      navSemBadge.title = isGuru ? 'Klik untuk ganti cepat Semester Aktif (Ganjil / Genap)' : '';
+      if (!navSemBadge.__boundQuickSem) {
+        navSemBadge.__boundQuickSem = true;
+        navSemBadge.addEventListener('click', () => {
+          if (state.user && state.user.role === 'guru') openQuickSemesterSwitcherModal();
+        });
+      }
+    }
     document.getElementById('navSchoolSubtitle').textContent =
       `${state.info.schoolName || 'MAN 1 Musi Banyuasin'} (NPSN ${state.info.schoolNpsn || '10648929'}) • Sekayu`;
 
@@ -776,12 +851,58 @@
       <div class="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
         <div>• Belum punya akun? Pilih tab <strong>Registrasi Siswa</strong> lalu pilih nama Anda sesuai daftar kelas resmi MAN 1 Muba.</div>
         <div>• Nama sudah terdaftar atau Anda siswa pindahan baru? Pilih tab <strong>Siswa Baru / Email</strong> untuk konfirmasi ke Guru Mapel.</div>
-        <div class="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2">
-          <span class="text-[11px] text-slate-500">Ingin mencoba tampilan siswa?</span>
-          <button type="button" id="btnDummyStudentLogin" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-extrabold text-[11px] transition">
-            🧪 Login Simulasi Siswa Dummy (X.A)
-          </button>
-        </div>
+        ${
+          state.info.dummyAccessEnabled !== false
+            ? `<div class="pt-1.5 border-t border-slate-200 space-y-1.5">
+                <div class="text-[11px] text-slate-500 font-semibold">🧪 Simulasi Kelas Dummy (<code>X.DUMMY</code> • 36 Siswa Variatif):</div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="selDummyStudentLogin" class="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white text-[11px] font-bold text-slate-800">
+                    ${[
+                      ['dummy01@mansamuba.id', 'DMY01 — Ahmad Fauzan (Tuntas Penuh • Ketua Kel.1 • Jam Aktif Wajar)'],
+                      ['dummy02@mansamuba.id', 'DMY02 — Siti Nurhaliza (Tuntas Penuh • Presenter Kel.1)'],
+                      ['dummy03@mansamuba.id', 'DMY03 — M. Rizki Ramadhan (Tuntas Penuh • Moderator Kel.1)'],
+                      ['dummy04@mansamuba.id', 'DMY04 — Aulia Zahra Putri (Tuntas Penuh • Editor Kel.1)'],
+                      ['dummy05@mansamuba.id', 'DMY05 — Dimas Arya Saputra (Tuntas Penuh • Pembuat Tugas Kel.1)'],
+                      ['dummy06@mansamuba.id', 'DMY06 — Nabila Khairunnisa (Nilai Tinggi, Durasi Minim!)'],
+                      ['dummy07@mansamuba.id', 'DMY07 — Fajar Siddiq (Nilai Tinggi, Durasi Minim!)'],
+                      ['dummy08@mansamuba.id', 'DMY08 — Putri Ayu Lestari (Terindikasi Auto-Klik Titik Tetap!)'],
+                      ['dummy09@mansamuba.id', 'DMY09 — Rafi Akbar Maulana (Terindikasi Klik Sintetis / Bot!)'],
+                      ['dummy10@mansamuba.id', 'DMY10 — Dina Mardiana (Pending Review + Remedial + Auto-Klik + Free-Rider)'],
+                      ['dummy11@mansamuba.id', 'DMY11 — Hafizul Ilmi (Kel.3 • Penilai Aktif)'],
+                      ['dummy12@mansamuba.id', 'DMY12 — Raisa Amalia (Kel.3 • Tugas Audiens)'],
+                      ['dummy13@mansamuba.id', 'DMY13 — Bagas Prasetyo (Kel.3 • Remedial Disetujui)'],
+                      ['dummy14@mansamuba.id', 'DMY14 — Citra Dewi (Kel.3 • Remedial Dinilai AI)'],
+                      ['dummy15@mansamuba.id', 'DMY15 — Ilham Kurniawan (Kel.3 • Progres Sedang)'],
+                      ['dummy16@mansamuba.id', 'DMY16 — Safira Azzahra (Karya Individu + Tugas Audiens)'],
+                      ['dummy17@mansamuba.id', 'DMY17 — Zaki Mubarok (Karya Individu)'],
+                      ['dummy18@mansamuba.id', 'DMY18 — Intan Permata (Karya Individu + Wawancara)'],
+                      ['dummy19@mansamuba.id', 'DMY19 — Rendi Kurnia (Karya Individu + Wawancara)'],
+                      ['dummy20@mansamuba.id', 'DMY20 — Maya Puspita (Penilai + Tugas Audiens + Wawancara)'],
+                      ['dummy21@mansamuba.id', 'DMY21 — Alif Hidayatullah (Penilai + Wawancara)'],
+                      ['dummy22@mansamuba.id', 'DMY22 — Nadia Salsabila (Baru Wawancara Kepribadian)'],
+                      ['dummy23@mansamuba.id', 'DMY23 — Yoga Pratama (Baru Wawancara Kepribadian)'],
+                      ['dummy24@mansamuba.id', 'DMY24 — Anisa Fitriani (Baru Wawancara Kepribadian)'],
+                      ['dummy25@mansamuba.id', 'DMY25 — Bayu Segara (Baru Wawancara Kepribadian)'],
+                      ['dummy26@mansamuba.id', 'DMY26 — Tiara Maharani (Baru Wawancara Kepribadian)'],
+                      ['dummy27@mansamuba.id', 'DMY27 — Farhan Hakim (Baru Wawancara Kepribadian)'],
+                      ['dummy28@mansamuba.id', 'DMY28 — Salsa Bila Putri (Baru Wawancara + Latihan)'],
+                      ['dummy29@mansamuba.id', 'DMY29 — Galih Permadi (Baru Wawancara + Latihan)'],
+                      ['dummy30@mansamuba.id', 'DMY30 — Dewi Sartika (Baru Pre-Test Modul 1)'],
+                      ['dummy31@mansamuba.id', 'DMY31 — Reza Pahlevi (Baru Materi + Latihan)'],
+                      ['dummy32@mansamuba.id', 'DMY32 — Khadijah Al-Kubra (Baru Nilai OMR 62)'],
+                      ['dummy33@mansamuba.id', 'DMY33 — Taufik Hidayat (0% Progres Total)'],
+                      ['dummy34@mansamuba.id', 'DMY34 — Laila Rahmawati (0% Progres Total)'],
+                      ['dummy35@mansamuba.id', 'DMY35 — Naufal Azhar (0% Progres Total)'],
+                      ['dummy36@mansamuba.id', 'DMY36 — Syifa Nurul Aini (0% Progres Total)']
+                    ].map(([em, lbl]) => `<option value="${em}">${esc(lbl)}</option>`).join('')}
+                  </select>
+                  <button type="button" id="btnDummyStudentLogin" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-extrabold text-[11px] transition shrink-0">
+                    🧪 Masuk Siswa Dummy
+                  </button>
+                </div>
+              </div>`
+            : ''
+        }
       </div>
     `;
   }
@@ -1010,7 +1131,9 @@
     const btnDummyStu = document.getElementById('btnDummyStudentLogin');
     if (btnDummyStu) {
       btnDummyStu.addEventListener('click', async () => {
-        await doLogin('uji.xa@mansamuba.id', 'Siswa2026!');
+        const sel = document.getElementById('selDummyStudentLogin');
+        const email = sel ? sel.value : 'dummy01@mansamuba.id';
+        await doLogin(email, 'Dummy2026!');
       });
     }
 
@@ -1490,6 +1613,7 @@
       { id: 'dashboard', icon: '📊', label: 'Dashboard', desc: 'Biodata & progres' },
       { id: 'profil', icon: '👤', label: 'Profil', desc: 'Biodata & ubah akun' },
       { id: 'modul', icon: '📚', label: 'Modul', desc: `${state.modules.length} modul belajar` },
+      { id: 'peer', icon: '🤝', label: 'Penilaian Sebaya', desc: 'Karya, presentasi & kelompok' },
       { id: 'latihan', icon: '🎯', label: 'Latihan Mandiri', desc: 'Kapanpun & pembahasan' },
       { id: 'ulangan', icon: '📝', label: 'Hasil Ulangan & Remedial', desc: 'Evaluasi & perbaikan nilai' },
       { id: 'rapor', icon: '🎓', label: 'Perkiraan Nilai Rapor', desc: 'Akumulasi modul & ujian' }
@@ -1500,6 +1624,7 @@
     let bodyHtml = '';
     if (state.stuNav === 'dashboard') bodyHtml = renderStudentDashboardView();
     else if (state.stuNav === 'profil') bodyHtml = renderStudentProfileView();
+    else if (state.stuNav === 'peer') bodyHtml = window.PeerAssessment ? window.PeerAssessment.renderStudentTab({ user: state.user, modules: state.modules, courses: state.courses }) : '';
     else if (state.stuNav === 'latihan') bodyHtml = renderStudentPracticeView();
     else if (state.stuNav === 'ulangan') bodyHtml = window.StudentOutcomes ? window.StudentOutcomes.renderStudentExamsTab({ user: state.user, progress: state.myProgress }) : '';
     else if (state.stuNav === 'rapor') bodyHtml = window.StudentOutcomes ? window.StudentOutcomes.renderStudentRaporTab({ user: state.user, progress: state.myProgress }) : '';
@@ -1597,8 +1722,11 @@
                     }"
                   >
                     <span class="text-lg leading-none shrink-0">${item.icon}</span>
-                    <div class="min-w-0">
-                      <div class="text-[13px] font-extrabold truncate">${item.label}</div>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[13px] font-extrabold flex items-center justify-between gap-1">
+                        <span class="truncate">${item.label}</span>
+                        ${infoBtn('nav_' + item.id, active ? 'light' : '')}
+                      </div>
                       <div class="text-[10.5px] truncate ${active ? 'text-emerald-100' : 'text-slate-400'}">${item.desc}</div>
                     </div>
                   </button>
@@ -1706,26 +1834,185 @@
         <!-- KPI Progres Keseluruhan -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">Ketuntasan Modul</div>
+            <div class="text-xs font-semibold text-slate-500">Ketuntasan Modul ${infoBtn('dash_progres')}</div>
             <div class="text-2xl font-extrabold text-emerald-700 mt-1">${passedMods} / ${totalMods}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">${pctAll}% selesai lulus KKM</div>
           </div>
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">Sedang Dipelajari</div>
+            <div class="text-xs font-semibold text-slate-500">Sedang Dipelajari ${infoBtn('nav_modul')}</div>
             <div class="text-2xl font-extrabold text-blue-700 mt-1">${inProgressMods}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">Modul dalam proses</div>
           </div>
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">Rata-Rata Nilai Modul</div>
+            <div class="text-xs font-semibold text-slate-500">Rata-Rata Nilai Modul ${infoBtn('dash_rata_modul')}</div>
             <div class="text-2xl font-extrabold text-slate-900 mt-1">${avgScore !== null ? avgScore : '—'}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">${scores.length ? `Dari ${scores.length} modul dinilai` : 'Belum ada nilai modul'}</div>
           </div>
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">Latihan Mandiri</div>
+            <div class="text-xs font-semibold text-slate-500">Latihan Mandiri ${infoBtn('nav_latihan')}</div>
             <div class="text-2xl font-extrabold text-indigo-700 mt-1">${state.practiceHistory.length}x</div>
             <div class="text-[11px] text-slate-400 mt-0.5">Sesi latihan bebas selesai</div>
           </div>
         </div>
+
+        <!-- KARTU TOTAL JAM AKTIF & KEWAJARAN BELAJAR SISWA -->
+        ${(() => {
+          if (!window.LmsActivity) return '';
+          const ev = window.LmsActivity.evaluateStudentActivity(u, state.studentActivity, state.myProgress, []);
+          const baseSec = Number((state.studentActivity && state.studentActivity.validActiveSec) || 0);
+          return `
+            <div class="bg-white rounded-2xl border ${ev.isAnomaly ? 'border-rose-300 bg-rose-50/30' : 'border-emerald-200'} shadow-sm p-5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">⏱️ Total Jam Aktif &amp; Kewajaran Belajar Anda ${infoBtn('stu_active_hours')}</h3>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Waktu dihitung hanya saat tab LMS aktif terbuka dengan interaksi belajar manusia wajar.</p>
+                </div>
+                <span class="px-3 py-1 rounded-full border text-xs font-extrabold ${ev.badgeClass}">
+                  ${ev.icon} ${esc(ev.statusLabel)}
+                </span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Total Jam Aktif</div>
+                  <div id="stuLiveActiveClock" data-base-sec="${baseSec}" class="text-lg font-extrabold text-emerald-700 mt-0.5">${esc(ev.durationText)}</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Sesi Belajar</div>
+                  <div class="text-lg font-extrabold text-slate-900 mt-0.5">${ev.sessionCount}x</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Rata-rata / Modul</div>
+                  <div class="text-lg font-extrabold text-indigo-700 mt-0.5">${ev.minutesPerMod} mnt</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Insiden Auto-Klik</div>
+                  <div class="text-lg font-extrabold ${ev.autoClickIncidents > 0 ? 'text-rose-700' : 'text-slate-900'} mt-0.5">${ev.autoClickIncidents}x</div>
+                </div>
+              </div>
+              ${
+                ev.isAnomaly
+                  ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+                      <div class="font-extrabold">⚠️ Perhatian: Sistem mencatat pola belajar tidak wajar pada akun Anda</div>
+                      <ul class="list-disc pl-4 space-y-0.5">${ev.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+                      <div class="text-[11px] font-semibold">Mohon pelajari materi dengan sungguh-sungguh dan hindari auto-klik/bot agar nilai tidak ditinjau ulang oleh Guru Mapel.</div>
+                    </div>`
+                  : `<div class="text-[11px] text-slate-600">💡 <strong>Tips Integritas:</strong> Baca materi dengan tenang dan kerjakan tugas mandiri secara jujur. Sistem memantau kesesuaian durasi belajar dengan capaian nilai Anda.</div>`
+              }
+            </div>
+          `;
+        })()}
+
+        <!-- PANEL AGENDA TUGAS & PENILAIAN SISWA (PERLU DIKERJAKAN, DIKUMPULKAN & DINILAI) -->
+        ${(() => {
+          const pendingMods = state.modules.filter((m) => {
+            const p = getProg(m.id);
+            return !m.lockReason && !(p && p.passed);
+          });
+          const paSum = (window.PeerAssessment && window.PeerAssessment.getStudentActionSummary)
+            ? window.PeerAssessment.getStudentActionSummary(u)
+            : { todoTasks: [], submittedTasks: [], toGradeTasks: [], toAssessPosts: [], reviewsGivenCount: 0, myGroups: [] };
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">📋 Agenda Tugas &amp; Penilaian Anda ${infoBtn('dash_todo_panel')}</h3>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Ringkasan tugas yang perlu dikerjakan/dikumpulkan, karya &amp; jawaban yang perlu dinilai, serta progres selesai.</p>
+                </div>
+                ${
+                  paSum.myGroups.length
+                    ? `<div class="flex flex-wrap gap-1.5">
+                        ${paSum.myGroups.map((g) => `<button type="button" data-dash-group-report="${esc(g.id)}" class="px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 text-[11px] font-extrabold">📄 Laporan Akhir: ${esc(g.name)}</button>`).join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5 text-xs">
+                <!-- Kolom 1: Perlu Dikerjakan / Dikumpulkan -->
+                <div class="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-extrabold text-amber-950">✍️ Perlu Dikerjakan / Dikumpulkan</span>
+                    <span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 font-extrabold text-[10px]">${pendingMods.length + paSum.todoTasks.length}</span>
+                  </div>
+                  <div class="space-y-1.5 max-h-52 overflow-y-auto">
+                    ${pendingMods.slice(0, 3).map((m) => `
+                      <div class="p-2.5 rounded-lg bg-white border border-amber-100 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="font-bold text-slate-900 truncate">📘 ${esc(m.title)}</div>
+                          <div class="text-[10px] text-slate-500">Modul belum tuntas KKM</div>
+                        </div>
+                        <button type="button" data-dash-open-mod="${esc(m.id)}" data-dash-open-course="${esc(m.courseId)}" class="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-extrabold text-[10.5px] shrink-0">Kerjakan</button>
+                      </div>
+                    `).join('')}
+                    ${paSum.todoTasks.map((t) => `
+                      <div class="p-2.5 rounded-lg bg-white border border-amber-100 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="font-bold text-slate-900 truncate">📝 ${esc(t.title)}</div>
+                          <div class="text-[10px] text-slate-500">Tugas Audiens • ${esc(t.groupName || t.creatorName)}</div>
+                        </div>
+                        <button type="button" data-dash-do-task="${esc(t.id)}" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-extrabold text-[10.5px] shrink-0">Jawab</button>
+                      </div>
+                    `).join('')}
+                    ${pendingMods.length + paSum.todoTasks.length === 0 ? '<div class="text-[11px] text-slate-500 italic py-2">Semua modul terbuka &amp; tugas audiens sudah dikerjakan!</div>' : ''}
+                  </div>
+                </div>
+
+                <!-- Kolom 2: Perlu Dinilai -->
+                <div class="p-3.5 rounded-xl bg-sky-50/60 border border-sky-200 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-extrabold text-sky-950">⭐ Perlu Anda Nilai (Sebaya)</span>
+                    <span class="px-2 py-0.5 rounded-full bg-sky-200 text-sky-950 font-extrabold text-[10px]">${paSum.toAssessPosts.length + paSum.toGradeTasks.length}</span>
+                  </div>
+                  <div class="space-y-1.5 max-h-52 overflow-y-auto">
+                    ${paSum.toAssessPosts.slice(0, 4).map((p) => `
+                      <div class="p-2.5 rounded-lg bg-white border border-sky-100 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="font-bold text-slate-900 truncate">🖼️ ${esc(p.title)}</div>
+                          <div class="text-[10px] text-slate-500">Oleh ${esc(p.groupName || p.authorName)}</div>
+                        </div>
+                        <button type="button" data-dash-assess-post="${esc(p.id)}" class="px-2.5 py-1 rounded-lg bg-sky-700 text-white font-extrabold text-[10.5px] shrink-0">Nilai</button>
+                      </div>
+                    `).join('')}
+                    ${paSum.toGradeTasks.map((item) => `
+                      <div class="p-2.5 rounded-lg bg-white border border-sky-100 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="font-bold text-slate-900 truncate">📋 ${esc(item.task.title)}</div>
+                          <div class="text-[10px] text-rose-700 font-bold">${item.ungradedCount} jawaban menunggu nilai</div>
+                        </div>
+                        <button type="button" data-dash-grade-task="${esc(item.task.id)}" class="px-2.5 py-1 rounded-lg bg-indigo-700 text-white font-extrabold text-[10.5px] shrink-0">Nilai</button>
+                      </div>
+                    `).join('')}
+                    ${paSum.toAssessPosts.length + paSum.toGradeTasks.length === 0 ? '<div class="text-[11px] text-slate-500 italic py-2">Tidak ada karya atau jawaban audiens yang menunggu penilaian Anda.</div>' : ''}
+                  </div>
+                </div>
+
+                <!-- Kolom 3: Terkumpul & Selesai -->
+                <div class="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-extrabold text-emerald-950">✅ Terkumpul &amp; Selesai</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-950 font-extrabold text-[10px]">${passedMods + paSum.submittedTasks.length}</span>
+                  </div>
+                  <div class="space-y-1.5 max-h-52 overflow-y-auto text-[11px]">
+                    <div class="p-2.5 rounded-lg bg-white border border-emerald-100 flex justify-between">
+                      <span class="font-bold text-slate-700">Modul Tuntas KKM</span>
+                      <span class="font-extrabold text-emerald-800">${passedMods} / ${totalMods}</span>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-white border border-emerald-100 flex justify-between">
+                      <span class="font-bold text-slate-700">Karya Teman Sudah Dinilai</span>
+                      <span class="font-extrabold text-emerald-800">${paSum.reviewsGivenCount} karya</span>
+                    </div>
+                    ${paSum.submittedTasks.map((it) => `
+                      <div class="p-2 rounded-lg bg-white border border-emerald-100 flex items-center justify-between gap-2">
+                        <span class="truncate font-semibold text-slate-700">✓ ${esc(it.task.title)}</span>
+                        <span class="font-extrabold ${it.submission.score !== null ? 'text-emerald-800' : 'text-amber-700'} shrink-0">${it.submission.score !== null ? `Nilai ${it.submission.score}` : 'Menunggu'}</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        })()}
 
         <!-- Progres Per Mata Pelajaran -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
@@ -1879,7 +2166,7 @@
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           <form id="formProfileChangeRequest" class="xl:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
             <div class="border-b border-slate-100 pb-3">
-              <h3 class="text-base font-extrabold text-slate-900">📝 Ajukan Perubahan Detail Akun / Biodata</h3>
+              <h3 class="text-base font-extrabold text-slate-900">📝 Ajukan Perubahan Detail Akun / Biodata ${infoBtn('profil_tiket')}</h3>
               <p class="text-xs text-slate-500 mt-0.5">
                 Demi menjaga integritas Satu Data, perubahan email, kelas, NISN, atau biodata diverifikasi langsung oleh Guru Mapel / Pengelola Utama (${PRIMARY_ADMIN_EMAIL}).
               </p>
@@ -2062,6 +2349,7 @@
                     }">
                       <span>${skipped && !act ? '⏭' : done && !act ? '✓' : !unlocked ? '🔒' : ''}</span>
                       <span class="truncate">${STAGE_LABELS[st] || st}</span>
+                      ${infoBtn({ pretest: 'mod_pretest', material: 'mod_materi', reflection: 'mod_refleksi', independent: 'mod_mandiri', project: 'mod_proyek', final: 'mod_tes_akhir', summary: 'mod_nilai_asli' }[st] || 'nav_modul', act ? 'light' : '')}
                     </button>
                   `;
                 })
@@ -2162,21 +2450,21 @@
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
             <div>
-              <label class="block font-bold text-slate-700 mb-1">1. Mata Pelajaran</label>
+              <label class="block font-bold text-slate-700 mb-1">1. Mata Pelajaran ${infoBtn('lat_mapel')}</label>
               <select id="selPracticeCourse" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold">
                 <option value="all" ${cfg.courseId === 'all' ? 'selected' : ''}>Semua Mata Pelajaran Saya</option>
                 ${state.courses.map((c) => `<option value="${esc(c.id)}" ${cfg.courseId === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
               </select>
             </div>
             <div>
-              <label class="block font-bold text-slate-700 mb-1">2. Topik / Modul</label>
+              <label class="block font-bold text-slate-700 mb-1">2. Topik / Modul ${infoBtn('lat_modul')}</label>
               <select id="selPracticeModule" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold">
                 <option value="all" ${cfg.moduleId === 'all' ? 'selected' : ''}>Acak Campuran Semua Modul (${filteredMods.length})</option>
                 ${filteredMods.map((m) => `<option value="${esc(m.id)}" ${cfg.moduleId === m.id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}
               </select>
             </div>
             <div>
-              <label class="block font-bold text-slate-700 mb-1">3. Jumlah Soal Latihan</label>
+              <label class="block font-bold text-slate-700 mb-1">3. Jumlah Soal Latihan ${infoBtn('lat_jumlah')}</label>
               <select id="selPracticeCount" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold">
                 ${[5, 10, 15, 20, 30].map((n) => `<option value="${n}" ${Number(cfg.count) === n ? 'selected' : ''}>${n} Soal Acak</option>`).join('')}
               </select>
@@ -2999,6 +3287,20 @@
       });
     });
 
+    const dashHost = () => ({ user: state.user, modules: state.modules, courses: state.courses, openModal, closeModal, setLoader, showToast, render });
+    document.querySelectorAll('[data-dash-do-task]').forEach((b) => {
+      b.addEventListener('click', () => window.PeerAssessment && window.PeerAssessment.openDoTask && window.PeerAssessment.openDoTask(dashHost(), b.getAttribute('data-dash-do-task')));
+    });
+    document.querySelectorAll('[data-dash-grade-task]').forEach((b) => {
+      b.addEventListener('click', () => window.PeerAssessment && window.PeerAssessment.openTaskSubs && window.PeerAssessment.openTaskSubs(dashHost(), b.getAttribute('data-dash-grade-task'), false));
+    });
+    document.querySelectorAll('[data-dash-assess-post]').forEach((b) => {
+      b.addEventListener('click', () => window.PeerAssessment && window.PeerAssessment.openAssess && window.PeerAssessment.openAssess(dashHost(), b.getAttribute('data-dash-assess-post')));
+    });
+    document.querySelectorAll('[data-dash-group-report]').forEach((b) => {
+      b.addEventListener('click', () => window.PeerAssessment && window.PeerAssessment.openGroupReport && window.PeerAssessment.openGroupReport(dashHost(), b.getAttribute('data-dash-group-report'), false));
+    });
+
     // Profile change request form
     const formProfReq = document.getElementById('formProfileChangeRequest');
     if (formProfReq) {
@@ -3110,6 +3412,19 @@
         showToast(`Latihan Mandiri selesai! Skor Anda: ${res.score} (Benar ${res.correct}/${res.total}).`, 'success');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         render();
+      });
+    }
+
+    if (state.stuNav === 'peer' && window.PeerAssessment) {
+      window.PeerAssessment.bindStudentEvents({
+        user: state.user,
+        modules: state.modules,
+        courses: state.courses,
+        openModal,
+        closeModal,
+        setLoader,
+        showToast,
+        render
       });
     }
 
@@ -3727,16 +4042,29 @@
     const urgentCount = pendingList.length + openReqs.length;
     const collapsed = Boolean(state.tSidebarCollapsed);
 
+    const remPendingCnt = (state.tRemedials || []).filter((r) => r.status === 'menunggu_guru' || r.status === 'dinilai_ai' || r.status === 'perlu_revisi').length;
     const navItems = [
+      { key: 'dashboard', icon: '🏠', label: 'Dashboard Pemantauan', badge: remPendingCnt ? String(remPendingCnt) : '', urgent: remPendingCnt > 0 },
       { key: 'onetime', icon: '🔑', label: 'Generator Sekali Login', badge: otpReadyList.length ? String(otpReadyList.length) : '' },
       { key: 'approval', icon: '✅', label: 'Approval & Tiket', badge: urgentCount ? String(urgentCount) : '', urgent: urgentCount > 0 },
       { key: 'students', icon: '👥', label: 'Satu Data Siswa', badge: String(state.tStudents.length) },
       { key: 'migration', icon: '🔄', label: 'Migrasi & Naik Jenjang', badge: '' },
       { key: 'modules', icon: '📚', label: 'Semester & Modul', badge: String(state.modules.length) },
+      { key: 'peer', icon: '🤝', label: 'Penilaian Sebaya', badge: 'KBC' },
       { key: 'omr', icon: '📝', label: 'Ulangan Harian OMR', badge: 'LJK' },
       { key: 'examgen', icon: '🗂️', label: 'Generator Soal & Kisi-Kisi', badge: 'DOC' },
       { key: 'analisis', icon: '📈', label: 'Analisis & Remedial Excel', badge: 'XLSX', accent: true },
       { key: 'grades', icon: '📊', label: 'Rekap Nilai Modul', badge: String(state.tProgress.length) },
+      { key: 'activity', icon: '⏱️', label: 'Jam Aktif & Anomali', badge: (function () {
+        if (!window.LmsActivity) return '';
+        const aMap = {};
+        (state.tActivities || []).forEach((a) => { aMap[a.siswaId] = a; });
+        const cnt = (state.tStudents || []).filter((s) => s.jenis !== 'uji_coba').reduce((acc, s) => {
+          const ev = window.LmsActivity.evaluateStudentActivity(s, aMap[s.id], (state.tProgress || []).filter((p) => p.siswaId === s.id), []);
+          return acc + (ev.isAnomaly ? 1 : 0);
+        }, 0);
+        return cnt ? String(cnt) : '';
+      })(), urgent: true },
       { key: 'remedial', icon: '🩹', label: 'Remedial & Pengayaan', badge: 'AI' },
       { key: 'rapor', icon: '🎓', label: 'Perkiraan Nilai Rapor', badge: 'RAPOR' },
       { key: 'settings', icon: '⚙️', label: 'Pengelola & AI', badge: '' }
@@ -3826,11 +4154,13 @@
           </div>
         </div>
 
-        <!-- Ringkasan Cepat 5 Kartu KPI Lega -->
+        ${
+          state.tTab === 'dashboard'
+            ? `<!-- Ringkasan Cepat 5 Kartu KPI Lega (Hanya di Dashboard) -->
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
           <div class="lms-card p-4">
             <div class="text-[11px] text-slate-500 font-semibold">Total Satu Data</div>
-            <div class="text-2xl font-extrabold text-slate-900 mt-1">${state.tStudents.filter((s) => s.jenis !== 'uji_coba').length}</div>
+            <div class="text-2xl font-extrabold text-slate-900 mt-1">${state.tStudents.filter((s) => s.jenis !== 'uji_coba' && s.jenis !== 'dummy').length}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">26 Rombel (X–XII)</div>
           </div>
           <div class="lms-card p-4 border-emerald-200 bg-emerald-50/40">
@@ -3840,7 +4170,7 @@
           </div>
           <div class="lms-card p-4">
             <div class="text-[11px] text-slate-500 font-semibold">Akun Aktif</div>
-            <div class="text-2xl font-extrabold text-blue-700 mt-1">${state.tStudents.filter((s) => s.accountStatus === 'aktif' && s.jenis !== 'uji_coba').length}</div>
+            <div class="text-2xl font-extrabold text-blue-700 mt-1">${state.tStudents.filter((s) => s.accountStatus === 'aktif' && s.jenis !== 'uji_coba' && s.jenis !== 'dummy').length}</div>
             <div class="text-[11px] text-slate-400 mt-0.5">Email Terverifikasi</div>
           </div>
           <div class="lms-card p-4 ${urgentCount ? 'border-amber-300 bg-amber-50/50' : ''}">
@@ -3853,11 +4183,27 @@
             <div class="text-2xl font-extrabold text-indigo-700 mt-1">${state.modules.length} Modul</div>
             <div class="text-[11px] text-slate-400 mt-0.5">${(state.modules.length * 40).toLocaleString('id-ID')} Bank Soal</div>
           </div>
-        </div>
+        </div>`
+            : ''
+        }
 
         <!-- Konten Tab Aktif -->
         ${
-          state.tTab === 'onetime'
+          state.tTab === 'dashboard'
+            ? (window.TeacherDashboard ? window.TeacherDashboard.renderTab({
+                students: state.tStudents,
+                progress: state.tProgress,
+                requests: state.tRequests,
+                omrExams: state.tOmrExams,
+                omrScans: state.tOmrScans,
+                remedials: state.tRemedials,
+                uasScores: state.tUasScores,
+                peerPosts: state.tPeerPosts,
+                peerTasks: state.tPeerTasks,
+                peerTaskSubs: state.tPeerTaskSubs,
+                peerReviews: state.tPeerReviews
+              }) : '')
+            : state.tTab === 'onetime'
             ? renderTeacherOneTimeTab()
             : state.tTab === 'approval'
             ? renderTeacherApprovalTab(pendingList)
@@ -3867,6 +4213,8 @@
             ? renderTeacherMigrationTab()
             : state.tTab === 'modules'
             ? renderTeacherModulesTab()
+            : state.tTab === 'peer'
+            ? (window.PeerAssessment ? window.PeerAssessment.renderTeacherTab({ user: state.user, students: state.tStudents, modules: state.modules, courses: state.courses }) : '')
             : state.tTab === 'omr'
             ? (window.OmrUi ? window.OmrUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents }) : '')
             : state.tTab === 'examgen'
@@ -3875,6 +4223,8 @@
             ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, settings: state.tSettings, info: state.info }) : '')
             : state.tTab === 'grades'
             ? renderTeacherGradesTab()
+            : state.tTab === 'activity'
+            ? renderTeacherActivityTab()
             : state.tTab === 'remedial'
             ? (window.StudentOutcomes ? window.StudentOutcomes.renderTeacherRemedialTab({ students: state.tStudents, progress: state.tProgress }) : '')
             : state.tTab === 'rapor'
@@ -3925,6 +4275,7 @@
         <span class="flex items-center gap-3 min-w-0">
           <span class="text-base leading-none shrink-0">${it.icon}</span>
           <span class="truncate">${esc(it.label)}</span>
+          ${infoBtn('t_' + it.key, act ? 'light' : '')}
         </span>
         ${
           it.badge
@@ -4448,20 +4799,94 @@
     `;
   }
 
+  function semSlotKeyUi(sem) {
+    if (!sem) return '';
+    const m = /(\d{4})/.exec(String(sem.tahunPelajaran || sem.id || sem.label || ''));
+    const yr = m ? m[1] : '2026';
+    const sig = `${sem.semester || ''} ${sem.id || ''} ${sem.label || ''}`.toLowerCase();
+    const kind = /genap|\b20\d\d[-_]2\b|[-_]s2\b/.test(sig) ? 'genap' : 'ganjil';
+    return `${yr}|${kind}`;
+  }
+
+  function courseSlotKeyUi(c) {
+    if (!c) return '';
+    const m = /(\d{4})/.exec(String(c.id || c.semesterId || c.description || ''));
+    const yr = m ? m[1] : '2026';
+    const sig = `${c.id || ''} ${c.semesterId || ''} ${c.title || ''} ${c.description || ''}`.toLowerCase();
+    const kind = /genap|[-_]s2\b|\b20\d\d[-_]2\b/.test(sig) ? 'genap' : 'ganjil';
+    return `${yr}|${kind}`;
+  }
+
+  function courseMatchesSemUi(course, semObj, semId) {
+    if (!course) return true;
+    if (!semId || semId === 'all') return true;
+    if (course.semesterId === semId) return true;
+    if (semObj && courseSlotKeyUi(course) === semSlotKeyUi(semObj)) return true;
+    return false;
+  }
+
+  function openQuickSemesterSwitcherModal() {
+    openModal(`
+      <div class="p-6 space-y-4 text-xs">
+        <div class="flex items-start justify-between border-b pb-3">
+          <div>
+            <span class="font-extrabold text-emerald-700 uppercase">Pengaturan Cepat Semester</span>
+            <h3 class="text-lg font-extrabold text-slate-900">🔄 Ganti Cepat Semester Aktif (Ganjil / Genap)</h3>
+            <p class="text-[11px] text-slate-500">Pilih semester yang langsung diakses oleh seluruh siswa &amp; ditampilkan di modul guru.</p>
+          </div>
+          <button type="button" id="btnClsQuickSem" class="font-bold text-slate-400 text-base">✕</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${state.semesters.map((s) => {
+            const semMods = state.modules.filter((m) => courseMatchesSemUi(state.courses.find((c) => c.id === m.courseId), s, s.id));
+            return `
+              <button type="button" data-quick-sem-pick="${esc(s.id)}" class="p-4 rounded-2xl border-2 text-left transition ${
+                s.status === 'aktif'
+                  ? 'border-emerald-600 bg-emerald-50/70'
+                  : 'border-slate-200 hover:border-emerald-400 hover:bg-slate-50'
+              }">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${s.status === 'aktif' ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-700'}">
+                    ${s.status === 'aktif' ? '✓ SEDANG AKTIF' : 'KLIK UNTUK AKTIFKAN'}
+                  </span>
+                  <span class="font-extrabold text-emerald-800">${semMods.length} Modul</span>
+                </div>
+                <div class="font-extrabold text-sm text-slate-900 mt-2">${esc(s.label)}</div>
+                <div class="text-[11px] text-slate-500 mt-0.5">Tahun Pelajaran ${esc(s.tahunPelajaran || '2026/2027')}</div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `);
+    document.getElementById('btnClsQuickSem')?.addEventListener('click', closeModal);
+    document.querySelectorAll('[data-quick-sem-pick]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const semId = btn.getAttribute('data-quick-sem-pick');
+        closeModal();
+        setLoader(true, 'Mengganti Semester Aktif...', 'Menyinkronkan mata pelajaran dan modul semester terpilih.');
+        const res = await window.LmsApi.callApi('t_saveSettings', { settings: { activeSemesterId: semId } });
+        if (!res || !res.ok) {
+          setLoader(false);
+          return showToast((res && res.error) || 'Gagal mengubah semester.', 'error');
+        }
+        state.tModFilterSem = semId;
+        state.tModFilterCourse = 'all';
+        await loadTeacherAll();
+        setLoader(false);
+        showToast('Semester aktif berhasil diperbarui!', 'success');
+        render();
+      });
+    });
+  }
+
   // TAB 4: SEMESTER (GANJIL & GENAP), 25 MODUL & BANK 1.000 SOAL
   function renderTeacherModulesTab() {
     const selSemObj = state.semesters.find((s) => s.id === state.tModFilterSem);
-    const selSemType = selSemObj ? String(selSemObj.semester || '').trim().toLowerCase() : '';
-    const hasExactSemMatch = state.tModFilterSem === 'all' || state.courses.some((c) => c.semesterId === state.tModFilterSem);
+    const semCourses = state.courses.filter((c) => courseMatchesSemUi(c, selSemObj, state.tModFilterSem));
     const filteredMods = state.modules.filter((m) => {
       const course = state.courses.find((c) => c.id === m.courseId);
-      if (state.tModFilterSem !== 'all' && course) {
-        if (hasExactSemMatch) {
-          if (course.semesterId !== state.tModFilterSem) return false;
-        } else if (selSemType && !String(course.semesterId || '').toLowerCase().includes(selSemType)) {
-          return false;
-        }
-      }
+      if (state.tModFilterSem !== 'all' && course && !courseMatchesSemUi(course, selSemObj, state.tModFilterSem)) return false;
       if (state.tModFilterCourse !== 'all' && m.courseId !== state.tModFilterCourse) return false;
       return true;
     });
@@ -4520,13 +4945,18 @@
               ${state.semesters.map((s) => `<option value="${esc(s.id)}" ${state.tModFilterSem === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
             </select>
             <select id="tModCourseSelect" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
-              <option value="all">Semua Mapel & Kelas (${state.courses.length} Rombel Mapel)</option>
-              ${state.courses.map((c) => `<option value="${esc(c.id)}" ${state.tModFilterCourse === c.id ? 'selected' : ''}>${esc(c.title)} (${c.semesterId})</option>`).join('')}
+              <option value="all">Semua Mapel & Kelas (${semCourses.length} Rombel Mapel)</option>
+              ${semCourses.map((c) => `<option value="${esc(c.id)}" ${state.tModFilterCourse === c.id ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
             </select>
           </div>
-          <button type="button" id="btnBulkEditModules" class="min-h-[38px] px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shadow-sm transition">
-            ⚡ Edit Massal (Bulk) Bobot, Tugas &amp; Akses (${filteredMods.length} Modul)
-          </button>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" id="btnAddNewModule" class="min-h-[38px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm transition">
+              + Tambah Modul Baru
+            </button>
+            <button type="button" id="btnBulkEditModules" class="min-h-[38px] px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shadow-sm transition">
+              ⚡ Edit Massal (Bulk) Bobot, Tugas &amp; Akses (${filteredMods.length} Modul)
+            </button>
+          </div>
         </div>
 
         <!-- Daftar Modul -->
@@ -4545,6 +4975,13 @@
                       </span>
                       <div class="flex items-center gap-1.5">
                         ${ovCount ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">🎯 ${ovCount} Aturan Khusus</span>` : ''}
+                        <button type="button" data-t-toggle-pub="${esc(m.id)}" class="text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border transition ${
+                          m.published !== false
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                        }" title="Klik untuk menampilkan / menyembunyikan modul ini dari siswa">
+                          ${m.published !== false ? '🟢 Tayang' : '⚪ Draft'}
+                        </button>
                         <span class="text-[11px] font-bold text-slate-500">Modul ${m.order} • KKM ${m.kkm}</span>
                       </div>
                     </div>
@@ -4582,7 +5019,11 @@
 
   // TAB 5: REKAP NILAI RUBRIK, TES 30 SOAL & BERKAS DRIVE
   function renderTeacherGradesTab() {
-    const list = state.tProgress.filter((p) => state.tGradeFilterCourse === 'all' || p.courseId === state.tGradeFilterCourse);
+    const allGradeClasses = Array.from(new Set((state.tStudents || []).filter((s) => s.jenis !== 'uji_coba' && s.kelas).map((s) => s.kelas))).sort();
+    const list = state.tProgress.filter((p) =>
+      (state.tGradeFilterCourse === 'all' || p.courseId === state.tGradeFilterCourse) &&
+      (!state.tGradeFilterKelas || state.tGradeFilterKelas === 'all' || p.studentClass === state.tGradeFilterKelas)
+    );
     const pendingList = list.filter((p) => p.integrity && p.integrity.pendingReview && !p.integrity.teacherApproved);
 
     return `
@@ -4638,6 +5079,10 @@
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2">
+            <select id="tGradeKelasSelect" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold">
+              <option value="all">Semua Kelas (${allGradeClasses.length})</option>
+              ${allGradeClasses.map((k) => `<option value="${esc(k)}" ${state.tGradeFilterKelas === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
+            </select>
             <select id="tGradeCourseSelect" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold">
               <option value="all">Semua Mapel & Semester</option>
               ${state.courses.map((c) => `<option value="${esc(c.id)}" ${state.tGradeFilterCourse === c.id ? 'selected' : ''}>${esc(c.title)} (${c.semesterId})</option>`).join('')}
@@ -4722,6 +5167,116 @@
     `;
   }
 
+  function renderTeacherActivityTab() {
+    if (!window.LmsActivity) return '<div class="p-6 text-xs text-slate-500">Modul pelacak aktivitas belum termuat.</div>';
+    const actMap = {};
+    (state.tActivities || []).forEach((a) => { actMap[a.siswaId] = a; });
+    const progByStu = {};
+    (state.tProgress || []).forEach((p) => {
+      if (!progByStu[p.siswaId]) progByStu[p.siswaId] = [];
+      progByStu[p.siswaId].push(p);
+    });
+    const allStu = (state.tStudents || []).filter((s) => s.jenis !== 'uji_coba');
+    const allClasses = Array.from(new Set(allStu.map((s) => s.kelas).filter(Boolean))).sort();
+    const evaluatedAll = allStu.map((s) => window.LmsActivity.evaluateStudentActivity(s, actMap[s.id], progByStu[s.id] || [], []));
+
+    const anomalyCount = evaluatedAll.filter((r) => r.isAnomaly).length;
+    const highLowCount = evaluatedAll.filter((r) => r.hasHighScoreLowTime).length;
+    const autoClickCount = evaluatedAll.filter((r) => r.hasAutoClick).length;
+    const normalCount = evaluatedAll.filter((r) => r.statusKey === 'normal').length;
+
+    const q = (state.tActSearch || '').toLowerCase();
+    const filtered = evaluatedAll.filter((r) => {
+      if (state.tActFilterKelas !== 'all' && r.kelas !== state.tActFilterKelas) return false;
+      if (state.tActFilterStatus === 'anomaly' && !r.isAnomaly) return false;
+      else if (state.tActFilterStatus === 'high_score_low_time' && !r.hasHighScoreLowTime) return false;
+      else if (state.tActFilterStatus === 'autoclick' && !r.hasAutoClick) return false;
+      else if (state.tActFilterStatus === 'normal' && r.statusKey !== 'normal') return false;
+      else if (state.tActFilterStatus === 'inactive' && r.statusKey !== 'inactive') return false;
+      if (q && !r.nama.toLowerCase().includes(q) && !r.siswaId.toLowerCase().includes(q)) return false;
+      return true;
+    }).sort((a, b) => (b.isAnomaly ? 1 : 0) - (a.isAnomaly ? 1 : 0) || b.autoClickIncidents - a.autoClickIncidents || (b.avgScore || 0) - (a.avgScore || 0));
+
+    return `
+      <div class="space-y-5">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+          <div class="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm">
+            <div class="text-slate-500 font-semibold">Total Terindikasi Anomali ${infoBtn('t_activity_report')}</div>
+            <div class="text-2xl font-extrabold text-rose-700 mt-1">${anomalyCount} Siswa</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm">
+            <div class="text-slate-500 font-semibold">Nilai Tinggi, Durasi Minim</div>
+            <div class="text-2xl font-extrabold text-amber-700 mt-1">${highLowCount} Siswa</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm">
+            <div class="text-slate-500 font-semibold">Indikasi Auto-Klik / Bot ${infoBtn('t_autoclick_detect')}</div>
+            <div class="text-2xl font-extrabold text-rose-800 mt-1">${autoClickCount} Siswa</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
+            <div class="text-slate-500 font-semibold">Belajar Wajar &amp; Konsisten</div>
+            <div class="text-2xl font-extrabold text-emerald-700 mt-1">${normalCount} Siswa</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="tActFilterKelas" class="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold">
+                <option value="all">Semua Kelas (${allClasses.length})</option>
+                ${allClasses.map((k) => `<option value="${esc(k)}" ${state.tActFilterKelas === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+              </select>
+              <select id="tActFilterStatus" class="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold">
+                <option value="all" ${state.tActFilterStatus === 'all' ? 'selected' : ''}>Semua Status</option>
+                <option value="anomaly" ${state.tActFilterStatus === 'anomaly' ? 'selected' : ''}>🚨 Semua Anomali (${anomalyCount})</option>
+                <option value="high_score_low_time" ${state.tActFilterStatus === 'high_score_low_time' ? 'selected' : ''}>⚠️ Nilai Tinggi + Durasi Minim (${highLowCount})</option>
+                <option value="autoclick" ${state.tActFilterStatus === 'autoclick' ? 'selected' : ''}>🤖 Auto-Klik / Bot (${autoClickCount})</option>
+                <option value="normal" ${state.tActFilterStatus === 'normal' ? 'selected' : ''}>✅ Belajar Wajar (${normalCount})</option>
+                <option value="inactive" ${state.tActFilterStatus === 'inactive' ? 'selected' : ''}>⏸️ Belum Aktif</option>
+              </select>
+              <input type="text" id="tActSearch" value="${esc(state.tActSearch)}" placeholder="Cari nama / ID siswa..." class="px-3 py-2 rounded-xl border border-slate-300 bg-white min-w-[180px]" />
+            </div>
+            <button type="button" id="btnExportActivityExcel" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm">
+              📥 Ekspor Laporan Excel (.xlsx)
+            </button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-200 text-[11px] text-slate-500 uppercase bg-slate-50">
+                  <th class="py-2.5 px-3">Siswa &amp; Kelas</th>
+                  <th class="py-2.5 px-3 text-center">Jam Aktif Valid</th>
+                  <th class="py-2.5 px-3 text-center">Sesi</th>
+                  <th class="py-2.5 px-3 text-center">Modul / Nilai</th>
+                  <th class="py-2.5 px-3 text-center">Auto-Klik</th>
+                  <th class="py-2.5 px-3">Status &amp; Alasan Deteksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${filtered.slice(0, 120).map((r) => `
+                  <tr class="${r.isAnomaly ? 'bg-rose-50/40' : 'hover:bg-slate-50'}">
+                    <td class="py-2.5 px-3">
+                      <div class="font-extrabold text-slate-900">${esc(r.nama)}</div>
+                      <div class="text-[10.5px] text-slate-500">${esc(r.kelas)} • ${esc(r.siswaId)}</div>
+                    </td>
+                    <td class="py-2.5 px-3 text-center font-extrabold text-slate-900">${esc(r.durationText)}<div class="text-[10px] font-normal text-slate-500">${r.minutesPerMod} mnt/modul</div></td>
+                    <td class="py-2.5 px-3 text-center font-bold">${r.sessionCount}x</td>
+                    <td class="py-2.5 px-3 text-center font-bold">${r.completedMods} mod • <span class="text-emerald-800">${r.avgScore !== null ? r.avgScore : '—'}</span></td>
+                    <td class="py-2.5 px-3 text-center font-extrabold ${r.autoClickIncidents > 0 ? 'text-rose-700' : 'text-slate-400'}">${r.autoClickIncidents}x</td>
+                    <td class="py-2.5 px-3">
+                      <span class="inline-block px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold ${r.badgeClass}">${r.icon} ${esc(r.statusLabel)}</span>
+                      ${r.reasons.length ? `<div class="text-[10.5px] text-slate-700 mt-1">${esc(r.reasons.join(' '))}</div>` : ''}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   // TAB 6: PENGATURAN MADRASAH, FOLDER DRIVE GANJIL/GENAP & GEMINI AI
   function renderTeacherSettingsTab() {
     const s = state.tSettings || {};
@@ -4792,6 +5347,17 @@
             </div>
           </div>
 
+          <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label class="block text-xs font-extrabold text-emerald-950">🧪 Akses Kelas Dummy (<code>X.DUMMY</code> • 36 Siswa) ${infoBtn('t_dummy_toggle')}</label>
+              <p class="text-[10.5px] text-emerald-800 mt-0.5">Pertahankan aktif selama uji coba siswa/guru, atau nonaktifkan jika kelas dummy tidak diperlukan lagi.</p>
+            </div>
+            <select name="dummyAccessEnabled" class="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs font-extrabold text-emerald-950">
+              <option value="true" ${String(s.dummyAccessEnabled) !== 'false' ? 'selected' : ''}>🟢 Aktif (Bisa Diakses)</option>
+              <option value="false" ${String(s.dummyAccessEnabled) === 'false' ? 'selected' : ''}>⏸️ Nonaktif (Ditutup)</option>
+            </select>
+          </div>
+
           <div>
             <div class="flex justify-between mb-1">
               <label class="text-xs font-bold text-slate-700">Google Gemini API Key (Asesor Rubrik Otomatis)</label>
@@ -4811,6 +5377,28 @@
   }
 
   function bindTeacherEvents() {
+    if (state.tTab === 'dashboard' && window.TeacherDashboard) {
+      window.TeacherDashboard.bindEvents({
+        students: state.tStudents,
+        progress: state.tProgress,
+        requests: state.tRequests,
+        omrExams: state.tOmrExams,
+        omrScans: state.tOmrScans,
+        remedials: state.tRemedials,
+        uasScores: state.tUasScores,
+        peerPosts: state.tPeerPosts,
+        peerTasks: state.tPeerTasks,
+        peerTaskSubs: state.tPeerTaskSubs,
+        peerReviews: state.tPeerReviews,
+        openModal,
+        closeModal,
+        showToast,
+        render,
+        reloadAll: loadTeacherAll,
+        openGradeModal: openTeacherGradeModal,
+        goTab: (k) => { state.tTab = k; render(); }
+      });
+    }
     const sbBackdrop = document.getElementById('sidebarBackdrop');
     if (sbBackdrop) {
       sbBackdrop.addEventListener('click', () => {
@@ -4849,6 +5437,20 @@
         render();
       });
     });
+
+    if (state.tTab === 'peer' && window.PeerAssessment) {
+      window.PeerAssessment.bindTeacherEvents({
+        user: state.user,
+        students: state.tStudents,
+        modules: state.modules,
+        courses: state.courses,
+        openModal,
+        closeModal,
+        setLoader,
+        showToast,
+        render
+      });
+    }
 
     if (state.tTab === 'omr' && window.OmrUi) {
       window.OmrUi.bindEvents({
@@ -5222,10 +5824,33 @@
     document.querySelectorAll('[data-activate-sem]').forEach((b) => {
       b.addEventListener('click', async () => {
         const semId = b.getAttribute('data-activate-sem');
+        setLoader(true, 'Mengaktifkan Semester...', 'Menyinkronkan mata pelajaran dan modul semester aktif.');
         const res = await window.LmsApi.callApi('t_saveSettings', { settings: { activeSemesterId: semId } });
-        if (!res || !res.ok) return showToast((res && res.error) || 'Gagal mengubah semester.', 'error');
+        if (!res || !res.ok) {
+          setLoader(false);
+          return showToast((res && res.error) || 'Gagal mengubah semester.', 'error');
+        }
+        state.tModFilterSem = semId;
+        state.tModFilterCourse = 'all';
         await loadTeacherAll();
-        showToast('Semester aktif berhasil diperbarui!', 'success');
+        setLoader(false);
+        showToast('Semester aktif berhasil diperbarui & modul langsung ditampilkan!', 'success');
+        render();
+      });
+    });
+
+    document.getElementById('btnAddNewModule')?.addEventListener('click', () => openModuleEditorModal(''));
+
+    document.querySelectorAll('[data-t-toggle-pub]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const mid = b.getAttribute('data-t-toggle-pub');
+        const mod = state.modules.find((x) => x.id === mid);
+        if (!mod) return;
+        const nextPub = mod.published === false;
+        const res = await window.LmsApi.callApi('t_saveModule', { module: { ...mod, published: nextPub } });
+        if (!res || !res.ok) return showToast((res && res.error) || 'Gagal mengubah status tayang.', 'error');
+        mod.published = nextPub;
+        showToast(`Modul "${mod.title}" kini ${nextPub ? 'Tayang ke Siswa' : 'Disembunyikan (Draft)'}.`, 'success');
         render();
       });
     });
@@ -5269,6 +5894,8 @@
     });
 
     // Tab 5: Grades
+    const grClsSel = document.getElementById('tGradeKelasSelect');
+    if (grClsSel) grClsSel.addEventListener('change', (e) => { state.tGradeFilterKelas = e.target.value; render(); });
     const grSel = document.getElementById('tGradeCourseSelect');
     if (grSel) grSel.addEventListener('change', (e) => { state.tGradeFilterCourse = e.target.value; render(); });
 
@@ -5421,6 +6048,23 @@
     const btnCloudSet = document.getElementById('btnOpenCloudFromSettings');
     if (btnCloudSet) btnCloudSet.addEventListener('click', openCloudModal);
 
+    if (state.tTab === 'activity') {
+      document.getElementById('tActFilterKelas')?.addEventListener('change', (e) => { state.tActFilterKelas = e.target.value; render(); });
+      document.getElementById('tActFilterStatus')?.addEventListener('change', (e) => { state.tActFilterStatus = e.target.value; render(); });
+      document.getElementById('tActSearch')?.addEventListener('input', (e) => { state.tActSearch = e.target.value; render(); });
+      document.getElementById('btnExportActivityExcel')?.addEventListener('click', () => {
+        if (!window.LmsActivity) return;
+        const actMap = {};
+        (state.tActivities || []).forEach((a) => { actMap[a.siswaId] = a; });
+        const progByStu = {};
+        (state.tProgress || []).forEach((p) => { if (!progByStu[p.siswaId]) progByStu[p.siswaId] = []; progByStu[p.siswaId].push(p); });
+        const rows = (state.tStudents || []).filter((s) => s.jenis !== 'uji_coba' && (state.tActFilterKelas === 'all' || s.kelas === state.tActFilterKelas))
+          .map((s) => window.LmsActivity.evaluateStudentActivity(s, actMap[s.id], progByStu[s.id] || [], []));
+        window.LmsActivity.exportActivityExcel(rows, state.tActFilterKelas === 'all' ? 'Semua_Kelas' : state.tActFilterKelas);
+        showToast('Laporan Jam Aktif & Anomali berhasil diunduh (.xlsx)!', 'success');
+      });
+    }
+
     const formSet = document.getElementById('formSaveSettings');
     if (formSet) {
       formSet.addEventListener('submit', async (e) => {
@@ -5434,6 +6078,7 @@
             blockPaste: fd.get('blockPaste'),
             quickVerifySec: fd.get('quickVerifySec'),
             materialMinSec: fd.get('materialMinSec'),
+            dummyAccessEnabled: fd.get('dummyAccessEnabled'),
             geminiApiKey: fd.get('geminiApiKey')
           }
         });
@@ -5648,8 +6293,27 @@
   }
 
   function openModuleEditorModal(moduleId) {
-    const mod = state.modules.find((m) => m.id === moduleId);
-    if (!mod) return;
+    const existingMod = moduleId ? state.modules.find((m) => m.id === moduleId) : null;
+    const defaultCourse = state.tModFilterCourse !== 'all'
+      ? state.tModFilterCourse
+      : ((state.courses.find((c) => courseMatchesSemUi(c, state.semesters.find((s) => s.id === state.tModFilterSem), state.tModFilterSem)) || state.courses[0] || {}).id || 'AA10-S1');
+    const mod = existingMod || {
+      id: '',
+      courseId: defaultCourse,
+      order: state.modules.filter((m) => m.courseId === defaultCourse).length + 1,
+      title: '',
+      kkm: 75,
+      duration: '4 JP',
+      published: true,
+      pretestMax: 3,
+      finalMax: 2,
+      objectives: [],
+      materialHtml: '<p>Tuliskan materi pembelajaran di sini...</p>',
+      weights: { reflection: 15, independent: 25, project: 20, test: 40 },
+      reflection: { prompt: 'Tuliskan refleksi pemahaman Anda dari materi ini.', minWords: 20 },
+      independent: { prompt: 'Jelaskan apa saja yang telah Anda pelajari dalam modul ini.', minWords: 20 },
+      project: { prompt: 'Unggah bukti karya/tulisan tangan atau rekaman suara pemahaman Anda.' }
+    };
     const w = mod.weights || { reflection: 15, independent: 25, project: 20, test: 40 };
     const rf = mod.reflection || {};
     const ind = mod.independent || {};
@@ -5668,6 +6332,20 @@
         </div>
 
         <div class="space-y-4 max-h-[72vh] overflow-y-auto pr-1">
+          <!-- Identitas Modul + Pilihan Mapel/Semester -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-emerald-50/50 border border-emerald-200">
+            <div class="sm:col-span-2">
+              <label class="block font-bold text-emerald-900 mb-1">Mata Pelajaran &amp; Semester Tujuan</label>
+              <select name="courseId" class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-bold">
+                ${state.courses.map((c) => `<option value="${esc(c.id)}" ${mod.courseId === c.id ? 'selected' : ''}>${esc(c.title)} (${esc(c.semesterId)})</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block font-bold text-emerald-900 mb-1">Urutan Modul</label>
+              <input type="number" name="order" min="1" max="50" value="${Number(mod.order || 1)}" class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-extrabold text-center" />
+            </div>
+          </div>
+
           <!-- Identitas Modul -->
           <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div class="sm:col-span-2">
@@ -5827,6 +6505,8 @@
       const mw = Math.max(5, Number(fd.get('minWords') || 20));
       const payload = {
         ...mod,
+        courseId: fd.get('courseId') || mod.courseId,
+        order: Number(fd.get('order') || mod.order || 1),
         title: fd.get('title'),
         kkm: Number(fd.get('kkm') || 75),
         duration: fd.get('duration'),
@@ -6438,12 +7118,19 @@
               <input type="text" name="teacherNote" value="${esc(p.teacherNote || '')}" placeholder="Catatan tambahan Guru..." class="w-full px-3 py-2 rounded-lg border bg-white" />
             </div>
           </div>
+          <div class="flex flex-wrap gap-1.5">
+            <span class="text-[10.5px] font-bold text-slate-600 mr-1">⚡ Feedback Cepat:</span>
+            ${['Lampiran kosong — mohon unggah bukti karya', 'Bukti kurang kuat — lengkapi penjelasan & dalil', 'Perlu diperbaiki — periksa kembali materi modul', 'Nilai belum mencukupi KKM — silakan perbaiki']
+              .map((txt) => `<button type="button" data-grade-chip="${esc(txt)}" class="px-2 py-1 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-[10.5px] font-bold text-slate-700">${esc(txt.split(' — ')[0])}</button>`)
+              .join('')}
+          </div>
           <div class="flex flex-wrap justify-end gap-2">
             ${
               p.integrity && p.integrity.flagged && p.integrity.authenticScore != null
                 ? `<button type="button" id="btnApplyAuthenticScore" data-auth-score="${p.integrity.authenticScore}" class="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-extrabold">🚨 Terapkan Nilai Asli (${p.integrity.authenticScore})</button>`
                 : ''
             }
+            <button type="button" id="btnGradeRequestRevision" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold">↩ Kembalikan untuk Revisi Siswa</button>
             <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-700 text-white font-extrabold">✓ Simpan Verifikasi Guru</button>
           </div>
         </form>
@@ -6476,6 +7163,22 @@
       setLoader(false);
       closeModal();
       await loadTeacherAll();
+      render();
+    });
+    document.querySelectorAll('[data-grade-chip]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const inp = document.querySelector('#formTeacherOverride input[name="teacherNote"]');
+        const txt = b.getAttribute('data-grade-chip') || '';
+        if (inp) { inp.value = inp.value.trim() ? `${inp.value.trim()}; ${txt}` : txt; inp.focus(); }
+      });
+    });
+    document.getElementById('btnGradeRequestRevision')?.addEventListener('click', async () => {
+      const inp = document.querySelector('#formTeacherOverride input[name="teacherNote"]');
+      const note = (inp && inp.value.trim()) || 'Perlu perbaikan sesuai catatan guru.';
+      await window.LmsApi.callApi('t_grade', { progressId: p.id, requestRevision: true, teacherNote: note });
+      closeModal();
+      await loadTeacherAll();
+      showToast('Modul dikembalikan ke siswa untuk diperbaiki!', 'info');
       render();
     });
     document.getElementById('formTeacherOverride').addEventListener('submit', async (e) => {
@@ -6545,7 +7248,8 @@
       try {
         await window.LmsApi.testGasUrl(inp.value);
         window.LmsApi.setBackendUrl(inp.value);
-        saveSession(null, '');
+        if (window.LmsActivity) window.LmsActivity.stop();
+      saveSession(null, '');
         closeModal();
         await loadInitialContext();
         showToast('Terhubung ke Database Induk Google Sheets!', 'success');
@@ -6557,6 +7261,7 @@
 
     document.getElementById('btnUseLocalMode').addEventListener('click', async () => {
       window.LmsApi.setBackendUrl('');
+      if (window.LmsActivity) window.LmsActivity.stop();
       saveSession(null, '');
       closeModal();
       await loadInitialContext();

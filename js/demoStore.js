@@ -33,26 +33,65 @@
     return JSON.parse(JSON.stringify(o));
   }
 
+  function semSlotKey(sem) {
+    if (!sem) return '';
+    const m = /(\d{4})/.exec(String(sem.tahunPelajaran || sem.id || sem.label || ''));
+    const yr = m ? m[1] : '2026';
+    const sig = `${sem.semester || ''} ${sem.id || ''} ${sem.label || ''}`.toLowerCase();
+    const kind = /genap|\b20\d\d[-_]2\b|[-_]s2\b/.test(sig) ? 'genap' : 'ganjil';
+    return `${yr}|${kind}`;
+  }
+
+  function courseSlotKey(c) {
+    if (!c) return '';
+    const m = /(\d{4})/.exec(String(c.id || c.semesterId || c.description || ''));
+    const yr = m ? m[1] : '2026';
+    const sig = `${c.id || ''} ${c.semesterId || ''} ${c.title || ''} ${c.description || ''}`.toLowerCase();
+    const kind = /genap|[-_]s2\b|\b20\d\d[-_]2\b/.test(sig) ? 'genap' : 'ganjil';
+    return `${yr}|${kind}`;
+  }
+
   function mergeDbWithSeed(existing, seed) {
     const db = existing && typeof existing === 'object' ? existing : buildInitialFromSeed(seed);
     db.seedVersion = (seed && seed.seedVersion) || db.seedVersion || 'v3.2';
     db.settings = { ...clone((seed && seed.settings) || {}), ...(db.settings || {}) };
     if (db.demoGeminiApiKey === undefined) db.demoGeminiApiKey = '';
     if (!Array.isArray(db.semesters) || !db.semesters.length) db.semesters = clone((seed && seed.semesters) || []);
-    // Bersihkan semester kosong atau ganda
+    // Bersihkan semester kosong atau ganda & sinkronkan course.semesterId
     (function cleanSems() {
-      const seenId = new Set();
-      const seenKey = new Set();
+      const usedByCourses = new Set((db.courses || []).map((c) => norm(c.semesterId)).filter(Boolean));
+      const seenId = new Map();
+      const seenSlot = new Map();
       const out = [];
       db.semesters.forEach((s) => {
         if (!s || !norm(s.id) || !norm(s.label)) return;
-        const key = `${norm(s.tahunPelajaran).toLowerCase()}|${norm(s.semester).toLowerCase()}`;
-        if (seenId.has(s.id) || (key !== '|' && seenKey.has(key))) return;
-        seenId.add(s.id);
-        if (key !== '|') seenKey.add(key);
+        const slot = semSlotKey(s);
+        const existing = seenId.get(s.id) || (slot ? seenSlot.get(slot) : null);
+        if (existing) {
+          const sHas = usedByCourses.has(norm(s.id));
+          const exHas = usedByCourses.has(norm(existing.id));
+          if (s.status === 'aktif') existing.status = 'aktif';
+          if (sHas && !exHas) {
+            if (existing.status === 'aktif') s.status = 'aktif';
+            const idx = out.indexOf(existing);
+            if (idx >= 0) out[idx] = s;
+            seenId.set(s.id, s);
+            if (slot) seenSlot.set(slot, s);
+          }
+          return;
+        }
+        seenId.set(s.id, s);
+        if (slot) seenSlot.set(slot, s);
         out.push(s);
       });
+      if (out.length && !out.some((x) => x.status === 'aktif')) out[0].status = 'aktif';
       db.semesters = out;
+      const slotMap = {};
+      db.semesters.forEach((s) => { slotMap[semSlotKey(s)] = s.id; });
+      (db.courses || []).forEach((c) => {
+        const targetSid = slotMap[courseSlotKey(c)];
+        if (targetSid && c.semesterId !== targetSid) c.semesterId = targetSid;
+      });
     })();
     if (!Array.isArray(db.courses) || !db.courses.length) db.courses = clone((seed && seed.courses) || []);
     if (!Array.isArray(db.guru) || !db.guru.length) db.guru = clone((seed && seed.guru) || []);
@@ -67,13 +106,37 @@
     if (!Array.isArray(db.overrides)) db.overrides = [];
     if (!Array.isArray(db.omrExams)) db.omrExams = [];
     if (!Array.isArray(db.omrScans)) db.omrScans = [];
+    if (!Array.isArray(db.peerPosts)) db.peerPosts = [];
+    if (!Array.isArray(db.peerReviews)) db.peerReviews = [];
+    if (!Array.isArray(db.peerGroups)) db.peerGroups = [];
+    if (!Array.isArray(db.peerInterviews)) db.peerInterviews = [];
+    if (!Array.isArray(db.peerTasks)) db.peerTasks = [];
+    if (!Array.isArray(db.peerTaskSubs)) db.peerTaskSubs = [];
     if (!db.omrClasses || typeof db.omrClasses !== 'object') db.omrClasses = null;
 
     // Non-destructive merge: hanya tambahkan entri seed baru yang belum ada, JANGAN timpa data/editan yang sudah ada!
+    if (existing && existing.seedVersion !== seed.seedVersion) {
+      const legacyTrialIds = new Set(['UJI01', 'UJI02', 'UJI03', 'SW0898', 'SW0899']);
+      db.siswa = db.siswa.filter((s) => s && s.jenis !== 'uji_coba' && !legacyTrialIds.has(s.id));
+      const realIds = new Set(db.siswa.filter((s) => s.jenis === 'reguler').map((s) => s.id));
+      db.progress = db.progress.filter((p) => p && !realIds.has(p.siswaId) && !legacyTrialIds.has(p.siswaId));
+      db.attempts = db.attempts.filter((a) => a && !realIds.has(a.siswaId) && !legacyTrialIds.has(a.siswaId));
+      db.omrExams = (db.omrExams || []).filter((e) => e && !String(e.id || '').startsWith('OMR-DMY-'));
+      db.omrScans = db.omrScans.filter((sc) => sc && !realIds.has(sc.siswaId) && !legacyTrialIds.has(sc.siswaId) && !String(sc.id || '').startsWith('SCAN-DMY'));
+      db.remedialSubmissions = (db.remedialSubmissions || []).filter((r) => r && !String(r.id || '').startsWith('REM-DMY-'));
+    }
     const siswaIds = new Set(db.siswa.map((s) => s.id));
     ((seed && seed.siswa) || []).forEach((s) => {
       if (!siswaIds.has(s.id)) db.siswa.push(clone(s));
     });
+    const mergeArr = (arrName) => {
+      if (!Array.isArray(db[arrName])) db[arrName] = [];
+      const ids = new Set(db[arrName].map((x) => x && x.id).filter(Boolean));
+      ((seed && seed[arrName]) || []).forEach((item) => {
+        if (item && item.id && !ids.has(item.id)) db[arrName].push(clone(item));
+      });
+    };
+    ['progress', 'attempts', 'omrExams', 'omrScans', 'remedialSubmissions', 'peerGroups', 'peerInterviews', 'peerPosts', 'peerReviews', 'peerTasks', 'peerTaskSubs', 'studentActivities'].forEach(mergeArr);
     const modIds = new Set(db.modules.map((m) => m.id));
     ((seed && seed.modules) || []).forEach((m) => {
       if (!modIds.has(m.id)) db.modules.push(clone(m));
@@ -95,7 +158,17 @@
         return fresh;
       }
       const parsed = JSON.parse(raw);
-      if (!parsed.seedVersion || parsed.seedVersion !== seed.seedVersion || !Array.isArray(parsed.overrides)) {
+      if (
+        !parsed.seedVersion ||
+        parsed.seedVersion !== seed.seedVersion ||
+        !Array.isArray(parsed.overrides) ||
+        !Array.isArray(parsed.peerPosts) ||
+        !Array.isArray(parsed.peerReviews) ||
+        !Array.isArray(parsed.peerGroups) ||
+        !Array.isArray(parsed.peerInterviews) ||
+        !Array.isArray(parsed.peerTasks) ||
+        !Array.isArray(parsed.peerTaskSubs)
+      ) {
         const merged = mergeDbWithSeed(parsed, seed);
         saveDb(merged);
         return merged;
@@ -119,11 +192,19 @@
       modules: clone(seed.modules || []),
       questions: clone(seed.questions || []),
       overrides: [],
-      omrExams: [],
-      omrScans: [],
+      omrExams: clone(seed.omrExams || []),
+      omrScans: clone(seed.omrScans || []),
       omrClasses: null,
-      attempts: [],
-      progress: [],
+      remedialSubmissions: clone(seed.remedialSubmissions || []),
+      peerPosts: clone(seed.peerPosts || []),
+      peerReviews: clone(seed.peerReviews || []),
+      peerGroups: clone(seed.peerGroups || []),
+      peerInterviews: clone(seed.peerInterviews || []),
+      peerTasks: clone(seed.peerTasks || []),
+      peerTaskSubs: clone(seed.peerTaskSubs || []),
+      attempts: clone(seed.attempts || []),
+      progress: clone(seed.progress || []),
+      studentActivities: clone(seed.studentActivities || []),
       requests: [],
       audit: []
     };
@@ -624,9 +705,50 @@
     }
   }
 
+  function computePeerAvgsLocal(db) {
+    const posts = db.peerPosts || [];
+    const reviews = db.peerReviews || [];
+    const taskSubs = db.peerTaskSubs || [];
+    const postMap = {};
+    posts.forEach((p) => { postMap[p.id] = p; });
+    const buckets = {};
+    const addScore = (sid, val) => {
+      if (!sid || val === null || val === undefined || isNaN(Number(val))) return;
+      (buckets[sid] = buckets[sid] || []).push(clamp(Number(val), 0, 98));
+    };
+    const byPostMember = {};
+    reviews.forEach((r) => {
+      const k = `${r.postId}|${r.targetMemberId}`;
+      if (!byPostMember[k]) byPostMember[k] = { postId: r.postId, sid: r.targetMemberId, vals: [] };
+      byPostMember[k].vals.push(Number(r.finalScore || 0));
+    });
+    Object.values(byPostMember).forEach((it) => {
+      const p = postMap[it.postId];
+      const ov = p && p.teacherOverrides && p.teacherOverrides[it.sid];
+      if (ov && ov.score !== undefined && ov.score !== '') addScore(it.sid, ov.score);
+      else if (it.vals.length) addScore(it.sid, Math.round(it.vals.reduce((a, b) => a + b, 0) / it.vals.length));
+    });
+    posts.forEach((p) => {
+      const ovs = p.teacherOverrides || {};
+      Object.keys(ovs).forEach((sid) => {
+        if (!byPostMember[`${p.id}|${sid}`] && ovs[sid] && ovs[sid].score !== undefined && ovs[sid].score !== '') {
+          addScore(sid, ovs[sid].score);
+        }
+      });
+    });
+    taskSubs.forEach((ts) => { if (ts.score !== null && ts.score !== undefined && ts.score !== '') addScore(ts.siswaId, ts.score); });
+    const avgs = {};
+    Object.keys(buckets).forEach((sid) => {
+      const arr = buckets[sid];
+      avgs[sid] = clamp(Math.round(arr.reduce((a, b) => a + b, 0) / arr.length), 0, 98);
+    });
+    return avgs;
+  }
+
   function requireAuth(db, tok, role) {
     const p = readToken(tok);
     if (!p) throw new Error('Sesi berakhir. Silakan masuk kembali.');
+    if (role === 'any') role = p.r === 'guru' ? 'guru' : 'siswa';
     if (role === 'guru') {
       if (p.r !== 'guru') throw new Error('Akses ditolak: khusus Guru.');
       const g = db.guru.find((x) => x.id === p.s && x.active !== false);
@@ -730,6 +852,7 @@
       blockPaste: String(s.blockPaste) !== 'false',
       quickVerifySec: clamp(Number(s.quickVerifySec || 45), 15, 180),
       materialMinSec: clamp(Number(s.materialMinSec ?? 60), 0, 300),
+      dummyAccessEnabled: String(s.dummyAccessEnabled) !== 'false',
       activeSemester: act ? act.label : '',
       version: '3.0.0-local'
     };
@@ -825,10 +948,16 @@
       const al = Array.isArray(sw.allowedModules) ? sw.allowedModules : [];
       mods = mods.filter((m) => al.includes(m.id));
     } else {
-      const actIds = db.semesters.filter((s) => s.status === 'aktif').map((s) => s.id);
-      const mapel = Array.isArray(sw.mapel) ? sw.mapel : [];
+      let actSems = db.semesters.filter((s) => s.status === 'aktif');
+      if (!actSems.length && db.semesters.length) actSems = [db.semesters[0]];
+      const actIds = actSems.map((s) => s.id);
+      const actSlots = new Set(actSems.map((s) => semSlotKey(s)).filter(Boolean));
+      const g = String(sw.gradeLevel || '');
+      const isTestCls = sw.jenis === 'uji_coba' || norm(sw.kelas).toUpperCase() === 'CEK' || !['10', '11', '12'].includes(g);
+      let mapel = Array.isArray(sw.mapel) ? sw.mapel : [];
+      if (!mapel.length) mapel = isTestCls ? ['AA', 'FK'] : defaultMapel(g);
       const okCourses = db.courses
-        .filter((c) => actIds.includes(c.semesterId) && String(c.gradeLevel) === String(sw.gradeLevel) && mapel.includes(c.subjectCode))
+        .filter((c) => (actIds.includes(c.semesterId) || actSlots.has(courseSlotKey(c))) && (isTestCls || String(c.gradeLevel) === g) && mapel.includes(c.subjectCode))
         .map((c) => c.id);
       mods = mods.filter((m) => okCourses.includes(m.courseId));
     }
@@ -1192,7 +1321,7 @@
           case 'classes': {
             const seen = {};
             db.siswa.forEach((s) => {
-              if (s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba' && s.kelas) {
+              if (s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba' && s.jenis !== 'dummy' && s.kelas) {
                 seen[s.kelas] = String(s.gradeLevel);
               }
             });
@@ -1212,7 +1341,7 @@
             const kelas = norm(b.kelas);
             if (!kelas) throw new Error('Pilih kelas terlebih dahulu.');
             const list = db.siswa
-              .filter((s) => s.kelas === kelas && s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba')
+              .filter((s) => s.kelas === kelas && s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba' && s.jenis !== 'dummy')
               .sort((a, c) => a.nama.localeCompare(c.nama))
               .map((s) => ({
                 id: s.id,
@@ -1232,7 +1361,7 @@
             if (need && norm(b.kode).toLowerCase() !== need.toLowerCase()) {
               throw new Error('Kode pendaftaran salah.');
             }
-            const sw = db.siswa.find((s) => s.id === norm(b.siswaId) && s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba');
+            const sw = db.siswa.find((s) => s.id === norm(b.siswaId) && s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba' && s.jenis !== 'dummy');
             if (!sw) throw new Error('Data siswa tidak ditemukan di daftar resmi. Hubungi guru mapel.');
             if (sw.accountStatus !== 'belum_daftar') {
               throw new Error(
@@ -1354,6 +1483,9 @@
 
             if (!s || !s.passwordHash || s.passwordHash !== (await hashPw(pw, s.id))) {
               throw new Error('Email atau kata sandi salah. Bila Anda menggunakan Kode Akses Sekali Login, pilih tab "Akses Sekali Login".');
+            }
+            if (s.jenis === 'dummy' && String((db.settings || {}).dummyAccessEnabled) === 'false') {
+              throw new Error('Akses kelas simulasi dummy (X.DUMMY) sedang dinonaktifkan oleh Guru Mapel.');
             }
             if (s.accountStatus === 'menunggu') {
               throw new Error('Akun Anda masih MENUNGGU PERSETUJUAN (Approve) dari Pengelola Utama.');
@@ -1533,7 +1665,8 @@
               progress: plist,
               semesters: db.semesters,
               myRequests,
-              practiceHistory
+              practiceHistory,
+              activity: (db.studentActivities || []).find((a) => a.siswaId === sw.id) || null
             };
           }
 
@@ -1919,6 +2052,44 @@
           }
 
           /* ======================= PORTAL GURU ======================= */
+          case 'activity_ping': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            if (!Array.isArray(db.studentActivities)) db.studentActivities = [];
+            let cur = db.studentActivities.find((x) => x.siswaId === sw.id);
+            const now = nowIso();
+            const flags = cur && Array.isArray(cur.autoClickFlags) ? cur.autoClickFlags.slice() : [];
+            if (Array.isArray(b.flags)) {
+              b.flags.forEach((f) => {
+                const s = norm(f);
+                if (s && !flags.includes(s)) flags.push(s);
+              });
+            }
+            const rec = {
+              siswaId: sw.id,
+              studentName: sw.nama,
+              kelas: sw.kelas,
+              totalActiveSec: (cur ? Number(cur.totalActiveSec || 0) : 0) + clamp(Number(b.deltaTotalSec || 0), 0, 300),
+              validActiveSec: (cur ? Number(cur.validActiveSec || 0) : 0) + clamp(Number(b.deltaValidSec || 0), 0, 300),
+              sessionCount: (cur ? Number(cur.sessionCount || 0) : 0) + (b.newSession ? 1 : 0),
+              lastActiveAt: now,
+              lastTab: norm(b.tab) || (cur ? cur.lastTab : 'dashboard'),
+              totalClicks: (cur ? Number(cur.totalClicks || 0) : 0) + clamp(Number(b.clicks || 0), 0, 2000),
+              totalScrolls: (cur ? Number(cur.totalScrolls || 0) : 0) + clamp(Number(b.scrolls || 0), 0, 2000),
+              totalKeydowns: (cur ? Number(cur.totalKeydowns || 0) : 0) + clamp(Number(b.keydowns || 0), 0, 5000),
+              syntheticClicks: (cur ? Number(cur.syntheticClicks || 0) : 0) + clamp(Number(b.syntheticClicks || 0), 0, 500),
+              sameSpotClicks: (cur ? Number(cur.sameSpotClicks || 0) : 0) + clamp(Number(b.sameSpotClicks || 0), 0, 500),
+              roboticBursts: (cur ? Number(cur.roboticBursts || 0) : 0) + clamp(Number(b.roboticBursts || 0), 0, 500),
+              autoClickIncidents: (cur ? Number(cur.autoClickIncidents || 0) : 0) + clamp(Number(b.autoClickIncidents || 0), 0, 200),
+              autoClickFlags: flags.slice(0, 12),
+              updatedAt: now
+            };
+            const idx = db.studentActivities.findIndex((x) => x.siswaId === sw.id);
+            if (idx >= 0) db.studentActivities[idx] = rec; else db.studentActivities.push(rec);
+            saveDb(db);
+            return { ok: true, activity: rec };
+          }
+
           case 't_bootstrap': {
             requireAuth(db, b.token, 'guru');
             const cnt = { total: db.siswa.length, aktif: 0, sekali_login: 0, menunggu: 0, belum_daftar: 0, ditolak: 0, nonaktif: 0 };
@@ -1934,6 +2105,7 @@
               semesters: db.semesters,
               courses: db.courses,
               modules: db.modules.map((m) => clientModule(db, m, true)),
+              activities: db.studentActivities || [],
               info: publicInfo(db),
               dbUrl: window.LMS_CONFIG.SPREADSHEET_URL
             };
@@ -2431,6 +2603,12 @@
               p.passed = t >= Number(mod.kkm || 75);
               p.gradedBy = 'Diverifikasi Guru';
             }
+            if (b.requestRevision === true) {
+              const rNote = norm(b.teacherNote) || 'Perlu perbaikan sesuai catatan guru.';
+              p.passed = false;
+              p.gradedBy = 'Perlu Perbaikan Siswa (Guru)';
+              p.teacherNote = rNote.indexOf('[PERLU REVISI]') === 0 ? rNote : '[PERLU REVISI] ' + rNote;
+            }
             p.updatedAt = nowIso();
             saveDb(db);
             return { ok: true, progress: p };
@@ -2798,16 +2976,31 @@
               const qMap = {};
               (ex.questions || []).forEach((q) => { if (q.code) qMap[q.code] = q; if (q.id) qMap[q.id] = q; });
               const wrongQuestions = [];
+              const wrongQuestionIds = [];
               (s.details || []).forEach((d) => {
                 if (!d || d.status === 'benar' || d.status === 'kosong') return;
                 const qObj = qMap[d.code] || qMap[d.questionId] || null;
+                if (d.questionId) wrongQuestionIds.push(d.questionId);
+                if (d.code) wrongQuestionIds.push(d.code);
                 wrongQuestions.push({
                   slotNo: d.slotNo,
+                  questionId: d.questionId || '',
                   status: d.status === 'parsial' ? 'kurang_tepat' : 'salah',
                   text: qObj ? qObj.text : '(Soal tidak tersedia)',
                   topic: qObj ? (qObj.materi || qObj.topic || '') : ''
                 });
               });
+              const retakeQuestions = (ex.questions || []).map((q) => ({
+                id: q.id,
+                qType: q.qType || 'pg',
+                text: q.text || '',
+                options: Array.isArray(q.options) ? q.options : [],
+                topic: q.materi || q.topic || '',
+                code: q.code || '',
+                codeDisplay: q.codeDisplay || q.code || '',
+                codePairs: q.codePairs || null,
+                weight: Number(q.weight || (q.qType === 'isian' ? 5 : q.qType === 'pgk' ? 4 : 2))
+              }));
               const latestRem = rems.find((r) => r.examId === s.examId) || null;
               return {
                 scanId: s.id,
@@ -2821,12 +3014,21 @@
                 isianScore: s.isianScore,
                 wrongCount: wrongQuestions.length,
                 wrongQuestions,
+                wrongQuestionIds,
+                retakeQuestions,
+                examConfig: {
+                  kktp: Number((ex.config && ex.config.kktp) || 75),
+                  pgPgkSlots: Number((ex.config && ex.config.pgPgkSlots) || retakeQuestions.filter((q) => q.qType !== 'isian').length),
+                  isianSlots: Number((ex.config && ex.config.isianSlots) || retakeQuestions.filter((q) => q.qType === 'isian').length)
+                },
                 remedial: latestRem
               };
             });
             const uasMap = db.uasScores || {};
             const myUasScore = uasMap[sw.id] !== undefined && uasMap[sw.id] !== '' ? clamp(Number(uasMap[sw.id]), 0, 98) : null;
-            return { ok: true, results, remedialSubmissions: rems, raporConfig: cfg, myUasScore };
+            const peerAvgs = computePeerAvgsLocal(db);
+            const myPeerAvg = peerAvgs[sw.id] !== undefined ? peerAvgs[sw.id] : null;
+            return { ok: true, results, remedialSubmissions: rems, raporConfig: cfg, myUasScore, myPeerAvg };
           }
 
           case 'submitRemedialTask': {
@@ -2834,10 +3036,131 @@
             const sw = actor.rec;
             const cfg = db.raporConfig || { wModul: 40, wUlangan: 35, wUas: 25, remedialMaxCap: 78, pengayaanMaxCap: 95, pengayaanMaxBonus: 5, kktp: 75 };
             const mode = b.mode === 'pengayaan' ? 'pengayaan' : 'remedial';
-            const subText = norm(b.submissionText);
-            if (subText.length < 15 && !norm(b.fileName)) throw new Error('Tuliskan penjelasan/refleksi atau unggah bukti tugas minimal 15 karakter.');
-            const wc = wordCount(subText);
-            const rawAiScore = clamp(68 + Math.min(28, Math.round(wc * 0.45)) + (norm(b.fileName) ? 6 : 0), 60, 98);
+            const retakeMode = (b.retakeMode === 'online' || b.retakeMode === 'omr_bubble') ? b.retakeMode : '';
+            let subText = norm(b.submissionText);
+            const hasFile = Boolean(norm(b.fileName) || (b.fileData && b.fileData.fileName));
+            if (!retakeMode && subText.length < 15 && !hasFile) {
+              throw new Error('Tuliskan penjelasan/refleksi atau unggah bukti tugas minimal 15 karakter.');
+            }
+
+            let retakeData = null;
+            let rawAiScore = 0;
+            let aiFeedback = '';
+
+            if (retakeMode) {
+              const ex = (db.omrExams || []).find((e) => e.id === norm(b.examId));
+              if (!ex || !(ex.questions || []).length) throw new Error('Soal ujian untuk dikerjakan ulang tidak ditemukan.');
+              const qs = ex.questions || [];
+              const codeMap = ex.codeMap || {};
+              const details = [];
+              let earned = 0, maxTotal = 0, correctCount = 0, partialCount = 0, wrongCount = 0;
+
+              if (retakeMode === 'omr_bubble') {
+                const seenCodes = {};
+                const blocks = Array.isArray(b.retakeBlocks) ? b.retakeBlocks : [];
+                blocks.forEach((bl, idx) => {
+                  const code = norm(bl.code).toUpperCase();
+                  const mapped = codeMap[code];
+                  if (!mapped) return;
+                  const w = Number(mapped.weight || (mapped.qType === 'pgk' ? 4 : 2));
+                  maxTotal += w;
+                  const ans = Array.isArray(bl.answers) ? bl.answers : [];
+                  const key = Array.isArray(mapped.answer) ? mapped.answer : [];
+                  const isDup = Boolean(seenCodes[code]);
+                  seenCodes[code] = true;
+                  let ratio = 0, status = 'salah';
+                  if (!isDup) {
+                    if (mapped.qType === 'pg') {
+                      if (ans.length === 1 && ans[0] === key[0]) { ratio = 1; status = 'benar'; }
+                    } else {
+                      const good = ans.filter((x) => key.includes(x)).length;
+                      const bad = ans.length - good;
+                      if (good === key.length && bad === 0) { ratio = 1; status = 'benar'; }
+                      else { ratio = clamp((good - bad) / (key.length || 1), 0, 1); status = ratio > 0 ? 'parsial' : 'salah'; }
+                    }
+                  } else {
+                    status = 'duplikat';
+                  }
+                  const pts = Math.round(ratio * w * 100) / 100;
+                  earned += pts;
+                  if (status === 'benar') correctCount++;
+                  else if (status === 'parsial') partialCount++;
+                  else wrongCount++;
+                  details.push({ slotNo: bl.slotNo || (idx + 1), questionId: mapped.questionId, code, qType: mapped.qType, text: mapped.text || '', chosen: ans, key, status, ratio, points: pts, maxPoints: w });
+                });
+                qs.filter((q) => q.qType === 'isian').forEach((iq) => {
+                  const w = Number(iq.weight || 5);
+                  maxTotal += w;
+                  const txt = norm(b.retakeIsian && (b.retakeIsian[iq.id] || b.retakeIsian[iq.code])).toLowerCase();
+                  const keys = (iq.acceptAnswers && iq.acceptAnswers.length ? iq.acceptAnswers : (iq.answer || [])).map((k) => norm(k).toLowerCase()).filter(Boolean);
+                  let ratio = 0, status = 'salah';
+                  if (txt && keys.length) {
+                    if (keys.some((k) => txt === k || txt.includes(k))) { ratio = 1; status = 'benar'; }
+                    else if (keys.some((k) => k.split(/\s+/).some((wrd) => wrd.length >= 4 && txt.includes(wrd)))) { ratio = 0.5; status = 'parsial'; }
+                  }
+                  const pts = Math.round(ratio * w * 100) / 100;
+                  earned += pts;
+                  if (status === 'benar') correctCount++;
+                  else if (status === 'parsial') partialCount++;
+                  else wrongCount++;
+                  details.push({ questionId: iq.id, code: iq.code, qType: 'isian', text: iq.text || '', chosen: txt ? [txt] : [], key: keys, status, ratio, points: pts, maxPoints: w });
+                });
+              } else {
+                qs.forEach((q, idx) => {
+                  const w = Number(q.weight || (q.qType === 'isian' ? 5 : q.qType === 'pgk' ? 4 : 2));
+                  maxTotal += w;
+                  let ratio = 0, status = 'salah', chosen = [];
+                  if (q.qType === 'isian') {
+                    const txt = norm(b.retakeIsian && (b.retakeIsian[q.id] || b.retakeIsian[q.code])).toLowerCase();
+                    chosen = txt ? [txt] : [];
+                    const keys = (q.acceptAnswers && q.acceptAnswers.length ? q.acceptAnswers : (q.answer || [])).map((k) => norm(k).toLowerCase()).filter(Boolean);
+                    if (txt && keys.length) {
+                      if (keys.some((k) => txt === k || txt.includes(k))) { ratio = 1; status = 'benar'; }
+                      else if (keys.some((k) => k.split(/\s+/).some((wrd) => wrd.length >= 4 && txt.includes(wrd)))) { ratio = 0.5; status = 'parsial'; }
+                    }
+                  } else {
+                    chosen = Array.isArray(b.retakeAnswers && b.retakeAnswers[q.id]) ? b.retakeAnswers[q.id] : [];
+                    const key = Array.isArray(q.answer) ? q.answer : [];
+                    if (q.qType === 'pg') {
+                      if (chosen.length === 1 && chosen[0] === key[0]) { ratio = 1; status = 'benar'; }
+                    } else {
+                      const good = chosen.filter((x) => key.includes(x)).length;
+                      const bad = chosen.length - good;
+                      if (good === key.length && bad === 0) { ratio = 1; status = 'benar'; }
+                      else { ratio = clamp((good - bad) / (key.length || 1), 0, 1); status = ratio > 0 ? 'parsial' : 'salah'; }
+                    }
+                  }
+                  const pts = Math.round(ratio * w * 100) / 100;
+                  earned += pts;
+                  if (status === 'benar') correctCount++;
+                  else if (status === 'parsial') partialCount++;
+                  else wrongCount++;
+                  details.push({ slotNo: idx + 1, questionId: q.id, code: q.code || '', qType: q.qType || 'pg', text: q.text || '', chosen, key: q.answer || [], status, ratio, points: pts, maxPoints: w });
+                });
+              }
+
+              rawAiScore = maxTotal > 0 ? clamp(Math.round((earned / maxTotal) * 100), 0, 98) : 0;
+              retakeData = {
+                mode: retakeMode,
+                earned: Math.round(earned * 100) / 100,
+                maxTotal: Math.round(maxTotal * 100) / 100,
+                correctCount,
+                partialCount,
+                wrongCount,
+                totalCount: details.length,
+                rawScore: rawAiScore,
+                details
+              };
+              if (!subText) {
+                subText = `Mengerjakan ulang mandiri via ${retakeMode === 'omr_bubble' ? 'OMR Bubble 5×5' : 'Online'} (${correctCount}/${details.length} benar, skor murni ${rawAiScore}).`;
+              }
+              aiFeedback = `Pengerjaan ulang mandiri (${retakeMode === 'omr_bubble' ? 'OMR Bubble 5×5' : 'Online'}): ${correctCount} benar, ${partialCount} parsial, ${wrongCount} salah (Skor murni ${rawAiScore}).`;
+            } else {
+              const wc = wordCount(subText);
+              rawAiScore = clamp(68 + Math.min(28, Math.round(wc * 0.45)) + (hasFile ? 6 : 0), 60, 98);
+              aiFeedback = `Tugas ${mode} dinilai otomatis (${wc} kata).` + (mode === 'remedial' && rawAiScore > cfg.remedialMaxCap ? ` Disesuaikan ke batas maksimal remedial (${cfg.remedialMaxCap}).` : '');
+            }
+
             const origScore = Number(b.originalScore || 0);
             const cappedScore = mode === 'remedial'
               ? Math.min(rawAiScore, cfg.remedialMaxCap)
@@ -2845,8 +3168,15 @@
             const finalExamScore = Math.min(98, Math.max(origScore, cappedScore));
             const targetScore = b.targetScore !== undefined && b.targetScore !== '' ? clamp(Number(b.targetScore), 0, 98) : '';
             const now = nowIso();
+            if (!Array.isArray(db.remedialSubmissions)) db.remedialSubmissions = [];
+            const reviseId = norm(b.reviseId);
+            const revIdx = reviseId ? db.remedialSubmissions.findIndex((x) => x.id === reviseId && x.siswaId === sw.id) : -1;
+            const prevRec = revIdx >= 0 ? db.remedialSubmissions[revIdx] : null;
+            const fileNameOut = norm(b.fileName) || (b.fileData && norm(b.fileData.fileName)) || (prevRec ? norm(prevRec.fileName) : '');
+            const fileUrlOut = (b.fileData && b.fileData.dataUrl && String(b.fileData.dataUrl).length <= 160000) ? b.fileData.dataUrl : (prevRec ? norm(prevRec.fileUrl) : '');
+
             const rec = {
-              id: uid('REM-'),
+              id: prevRec ? prevRec.id : uid('REM-'),
               siswaId: sw.id,
               studentName: sw.nama,
               kelas: sw.kelas,
@@ -2856,18 +3186,22 @@
               optionType: norm(b.optionType) || 'mengerjakan_ulang',
               optionLabel: norm(b.optionLabel) || norm(b.optionType),
               submissionText: subText,
-              fileName: norm(b.fileName),
+              fileName: fileNameOut,
+              fileUrl: fileUrlOut,
               targetScore,
               rawAiScore,
               cappedScore,
               finalExamScore,
-              aiFeedback: `Tugas ${mode} dinilai otomatis (${wc} kata).` + (mode === 'remedial' && rawAiScore > cfg.remedialMaxCap ? ` Disesuaikan ke batas maksimal remedial (${cfg.remedialMaxCap}).` : ''),
+              aiFeedback,
               status: 'dinilai_ai',
               submittedAt: now,
-              gradedAt: now
+              gradedAt: now,
+              retakeMode,
+              retakeData,
+              teacherFeedback: ''
             };
-            if (!Array.isArray(db.remedialSubmissions)) db.remedialSubmissions = [];
-            db.remedialSubmissions.unshift(rec);
+            if (revIdx >= 0) db.remedialSubmissions[revIdx] = rec;
+            else db.remedialSubmissions.unshift(rec);
             saveDb(db);
             return { ok: true, submission: rec };
           }
@@ -2888,7 +3222,7 @@
               kktp: 75,
               ...(db.raporConfig || {})
             };
-            return { ok: true, submissions: db.remedialSubmissions || [], raporConfig: cfg, uasScores: db.uasScores || {} };
+            return { ok: true, submissions: db.remedialSubmissions || [], raporConfig: cfg, uasScores: db.uasScores || {}, peerAvgs: computePeerAvgsLocal(db) };
           }
 
           case 't_saveUasScores': {
@@ -2908,7 +3242,7 @@
             requireAuth(db, b.token, 'guru');
             const c = b.raporConfig || {};
             const fMode = c.formulaMode === 'weighted_classic' ? 'weighted_classic' : 'adaptive_best';
-            const hMode = ['max', 'avg', 'modul_only', 'ulangan_only'].includes(c.harianMode) ? c.harianMode : 'max';
+            const hMode = ['max', 'avg', 'modul_only', 'ulangan_only', 'sebaya_only'].includes(c.harianMode) ? c.harianMode : 'max';
             db.raporConfig = {
               formulaMode: fMode,
               harianMode: hMode,
@@ -2931,13 +3265,23 @@
             if (!Array.isArray(db.remedialSubmissions)) db.remedialSubmissions = [];
             const item = db.remedialSubmissions.find((x) => x.id === norm(b.id));
             if (!item) throw new Error('Pengajuan remedial/pengayaan tidak ditemukan.');
-            if (b.cappedScore !== undefined && b.cappedScore !== '') {
-              const sc = clamp(Number(b.cappedScore), 0, 98);
-              item.cappedScore = sc;
-              item.finalExamScore = sc;
+            const st = norm(b.status);
+            if (st) item.status = st;
+            if (st === 'perlu_revisi') {
+              const fb = norm(b.teacherFeedback) || norm(b.note) || 'Perlu perbaikan sesuai catatan guru.';
+              item.teacherFeedback = fb;
+              item.aiFeedback = fb;
+              const scanRow = (db.omrScans || []).find((sc) => sc.examId === item.examId && sc.siswaId === item.siswaId);
+              item.finalExamScore = scanRow ? Number(scanRow.totalScore || 0) : 0;
+            } else {
+              if (b.cappedScore !== undefined && b.cappedScore !== '') {
+                const sc = clamp(Number(b.cappedScore), 0, 98);
+                item.cappedScore = sc;
+                item.finalExamScore = sc;
+              }
+              if (b.teacherFeedback !== undefined && norm(b.teacherFeedback)) item.teacherFeedback = norm(b.teacherFeedback);
+              if (b.note !== undefined && norm(b.note)) item.aiFeedback = norm(b.note);
             }
-            if (norm(b.status)) item.status = norm(b.status);
-            if (b.note !== undefined && norm(b.note)) item.aiFeedback = norm(b.note);
             item.gradedAt = nowIso();
             saveDb(db);
             return { ok: true, submission: item };
@@ -3014,6 +3358,424 @@
             });
             saveDb(db);
             return { ok: true, updated };
+          }
+
+          /* ======================= PENILAIAN SEBAYA, PRESENTASI & KELOMPOK CERDAS ======================= */
+          case 'peer_bootstrap': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const allGroups = db.peerGroups || [];
+            const myGroups = allGroups.filter((g) => g.leaderId === sw.id || (g.members || []).some((m) => m.siswaId === sw.id));
+            const myGroupIds = myGroups.map((g) => g.id);
+            const isDummyActor = sw.jenis === 'dummy' || norm(sw.kelas).toUpperCase() === 'X.DUMMY';
+            const dummyIdSet = new Set((db.siswa || []).filter((s) => s.jenis === 'dummy' || norm(s.kelas).toUpperCase() === 'X.DUMMY').map((s) => s.id));
+            const posts = (db.peerPosts || []).filter((p) => {
+              const pIsDummy = norm(p.kelas).toUpperCase() === 'X.DUMMY' || dummyIdSet.has(p.authorId);
+              if (isDummyActor !== pIsDummy) return false;
+              if (p.authorId === sw.id || (p.groupId && myGroupIds.includes(p.groupId))) return true;
+              const sc = p.audienceScope || 'class';
+              if (sc === 'school') return true;
+              if (sc === 'grade') return String(p.gradeLevel) === String(sw.gradeLevel);
+              if (sc === 'class') return norm(p.kelas).toUpperCase() === norm(sw.kelas).toUpperCase();
+              if (sc === 'selected') {
+                const tg = Array.isArray(p.audienceTargets) ? p.audienceTargets : [];
+                return tg.includes(sw.id) || tg.includes(norm(sw.kelas).toUpperCase()) || myGroupIds.some((gid) => tg.includes(gid));
+              }
+              return norm(p.kelas).toUpperCase() === norm(sw.kelas).toUpperCase();
+            }).sort((a, c) => String(c.createdAt || '').localeCompare(String(a.createdAt || '')));
+            const visIds = new Set(posts.map((p) => p.id));
+            const reviews = (db.peerReviews || []).filter((r) => visIds.has(r.postId));
+            const classGroups = allGroups.filter((g) => norm(g.kelas).toUpperCase() === norm(sw.kelas).toUpperCase() || myGroupIds.includes(g.id));
+            const myInterview = (db.peerInterviews || []).find((iv) => iv.siswaId === sw.id) || null;
+            const classInterviewCount = (db.peerInterviews || []).filter((iv) => norm(iv.kelas).toUpperCase() === norm(sw.kelas).toUpperCase()).length;
+            const tasks = (db.peerTasks || []).filter((t) => norm(t.kelas).toUpperCase() === norm(sw.kelas).toUpperCase() || t.creatorId === sw.id || (t.targetIds || []).includes(sw.id))
+              .sort((a, c) => String(c.createdAt || '').localeCompare(String(a.createdAt || '')));
+            const tIds = new Set(tasks.map((t) => t.id));
+            const taskSubmissions = (db.peerTaskSubs || []).filter((s) => tIds.has(s.taskId));
+            const peers = (db.siswa || []).filter((s) => s.statusSiswa === 'aktif' && s.jenis !== 'uji_coba' && ((s.jenis === 'dummy' || norm(s.kelas).toUpperCase() === 'X.DUMMY') === isDummyActor)).map((s) => ({ id: s.id, nama: s.nama, kelas: s.kelas, gradeLevel: String(s.gradeLevel || '') }));
+            return { ok: true, posts, reviews, groups: classGroups, myGroupIds, myInterview, classInterviewCount, tasks, taskSubmissions, peers };
+          }
+
+          case 'peer_savePost': {
+            const actor = requireAuth(db, b.token, 'any');
+            const sw = actor.rec;
+            const p = b.post || {};
+            if (!norm(p.title)) throw new Error('Judul karya atau presentasi wajib diisi.');
+            const now = nowIso();
+            const id = norm(p.id) || uid('PPOST-');
+            const idx = (db.peerPosts || []).findIndex((x) => x.id === id);
+            const cur = idx >= 0 ? db.peerPosts[idx] : null;
+            if (cur && actor.role !== 'guru' && cur.authorId !== sw.id) {
+              const curGrp = cur.groupId ? (db.peerGroups || []).find((g) => g.id === cur.groupId) : null;
+              const inGrp = curGrp && (curGrp.leaderId === sw.id || (curGrp.members || []).some((m) => m.siswaId === sw.id));
+              if (!inGrp) throw new Error('Hanya pembuat karya, anggota kelompok, atau guru yang dapat mengubah kiriman ini.');
+            }
+            const grp = norm(p.groupId) ? (db.peerGroups || []).find((g) => g.id === norm(p.groupId)) : null;
+            const rec = {
+              id,
+              authorId: cur ? cur.authorId : (sw.id || sw.email || 'GURU'),
+              authorName: cur ? cur.authorName : (sw.nama || 'Guru'),
+              kelas: cur ? cur.kelas : (norm(p.kelas) || sw.kelas || ''),
+              gradeLevel: cur ? cur.gradeLevel : String(p.gradeLevel || sw.gradeLevel || '10'),
+              groupId: norm(p.groupId),
+              groupName: norm(p.groupName) || (grp ? grp.name : ''),
+              postKind: p.postKind === 'presentasi' ? 'presentasi' : 'karya',
+              title: norm(p.title),
+              topic: norm(p.topic),
+              subject: norm(p.subject) || 'Akidah Akhlak',
+              description: String(p.description || ''),
+              fileUrl: norm(p.fileUrl) || (b.filePayload && b.filePayload.fileName ? `#local-file:${b.filePayload.fileName}` : (cur ? cur.fileUrl : '')),
+              fileName: (b.filePayload && b.filePayload.fileName) || norm(p.fileName) || (cur ? cur.fileName : ''),
+              plan: p.plan || {},
+              audienceScope: norm(p.audienceScope) || 'class',
+              audienceTargets: Array.isArray(p.audienceTargets) ? p.audienceTargets : [],
+              assessorScope: norm(p.assessorScope) || 'class',
+              assessorTargets: Array.isArray(p.assessorTargets) ? p.assessorTargets : [],
+              rubricMode: p.rubricMode === 'custom' ? 'custom' : 'system',
+              rubric: Array.isArray(p.rubric) ? p.rubric : [],
+              assessmentEnabled: p.assessmentEnabled !== false,
+              teacherOverrides: cur ? (cur.teacherOverrides || {}) : {},
+              createdAt: cur ? cur.createdAt : now,
+              updatedAt: now
+            };
+            if (!Array.isArray(db.peerPosts)) db.peerPosts = [];
+            if (idx >= 0) db.peerPosts[idx] = rec; else db.peerPosts.push(rec);
+            saveDb(db);
+            return { ok: true, post: rec };
+          }
+
+          case 'peer_deletePost': {
+            const actor = requireAuth(db, b.token, 'any');
+            const sw = actor.rec;
+            const id = norm(b.postId);
+            const cur = (db.peerPosts || []).find((x) => x.id === id);
+            if (!cur) throw new Error('Kiriman karya/presentasi tidak ditemukan.');
+            if (actor.role !== 'guru' && cur.authorId !== sw.id) {
+              const curGrp = cur.groupId ? (db.peerGroups || []).find((g) => g.id === cur.groupId) : null;
+              const inGrp = curGrp && (curGrp.leaderId === sw.id || (curGrp.members || []).some((m) => m.siswaId === sw.id));
+              if (!inGrp) throw new Error('Hanya pembuat karya, anggota kelompok, atau guru yang dapat menghapus kiriman ini.');
+            }
+            const linkedTaskIds = new Set((db.peerTasks || []).filter((t) => t.postId === id).map((t) => t.id));
+            db.peerPosts = (db.peerPosts || []).filter((p) => p.id !== id);
+            db.peerReviews = (db.peerReviews || []).filter((r) => r.postId !== id);
+            db.peerTasks = (db.peerTasks || []).filter((t) => t.postId !== id);
+            db.peerTaskSubs = (db.peerTaskSubs || []).filter((s) => !linkedTaskIds.has(s.taskId));
+            saveDb(db);
+            return { ok: true };
+          }
+
+          case 'peer_toggleAssess':
+          case 't_peerTogglePost': {
+            const actor = requireAuth(db, b.token, action === 't_peerTogglePost' ? 'guru' : 'siswa');
+            const post = (db.peerPosts || []).find((x) => x.id === norm(b.postId));
+            if (!post) throw new Error('Kiriman tidak ditemukan.');
+            if (b.enabled !== undefined) post.assessmentEnabled = Boolean(b.enabled);
+            if (b.allowInternalPeerAssess !== undefined || b.allowInternalSelfAssess !== undefined) {
+              if (!post.plan || typeof post.plan !== 'object') post.plan = {};
+              if (b.allowInternalPeerAssess !== undefined) {
+                post.plan.allowInternalPeerAssess = Boolean(b.allowInternalPeerAssess);
+                if (!post.plan.allowInternalPeerAssess) post.plan.allowInternalSelfAssess = false;
+              }
+              if (b.allowInternalSelfAssess !== undefined) {
+                if (b.allowInternalSelfAssess && !post.plan.allowInternalPeerAssess) post.plan.allowInternalPeerAssess = true;
+                post.plan.allowInternalSelfAssess = Boolean(b.allowInternalSelfAssess);
+              }
+            }
+            post.updatedAt = nowIso();
+            saveDb(db);
+            return { ok: true, post };
+          }
+
+          case 'peer_submitReview': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const post = (db.peerPosts || []).find((x) => x.id === norm(b.postId));
+            if (!post) throw new Error('Karya/presentasi tidak ditemukan.');
+            if (!post.assessmentEnabled) throw new Error('Penilaian sebaya untuk karya ini sedang dinonaktifkan.');
+            const grp = post.groupId ? (db.peerGroups || []).find((g) => g.id === post.groupId) : null;
+            const isSameGroup = (post.authorId === sw.id) || (grp && (grp.leaderId === sw.id || (grp.members || []).some((m) => m.siswaId === sw.id)));
+            const plan = post.plan || {};
+            const allowInt = Boolean(plan.allowInternalPeerAssess);
+            const allowSelf = Boolean(allowInt && plan.allowInternalSelfAssess);
+            if (isSameGroup && post.groupId && !allowInt) {
+              throw new Error('Penilaian internal antar anggota kelompok sedang dinonaktifkan oleh ketua kelompok.');
+            }
+            const entries = Array.isArray(b.entries) ? b.entries : [];
+            if (!entries.length) throw new Error('Minimal satu penilaian anggota/karya wajib diisi.');
+            const now = nowIso();
+            const saved = [];
+            entries.forEach((ent) => {
+              const targetId = norm(ent.targetMemberId) || post.authorId;
+              const targetName = norm(ent.targetMemberName) || post.authorName;
+              if (targetId === sw.id && !allowSelf) return;
+              const rid = `PREV-${post.id}-${sw.id}-${targetId}`;
+              const idx = (db.peerReviews || []).findIndex((x) => x.id === rid);
+              const rec = {
+                id: rid,
+                postId: post.id,
+                reviewerId: sw.id,
+                reviewerName: sw.nama,
+                reviewerKelas: sw.kelas,
+                reviewerGroupId: norm(b.reviewerGroupId),
+                reviewerGroupName: norm(b.reviewerGroupName),
+                targetMemberId: targetId,
+                targetMemberName: targetName,
+                criteriaScores: ent.criteriaScores || {},
+                commentText: norm(ent.commentText),
+                suggestedScore: clamp(Number(ent.suggestedScore ?? 75), 0, 98),
+                scoreMode: ent.scoreMode === 'manual' ? 'manual' : 'comment_auto',
+                finalScore: clamp(Number(ent.finalScore ?? ent.suggestedScore ?? 75), 0, 98),
+                reflection: b.reflection || {},
+                fairnessFlags: Array.isArray(ent.fairnessFlags) ? ent.fairnessFlags : [],
+                createdAt: idx >= 0 ? db.peerReviews[idx].createdAt : now,
+                updatedAt: now
+              };
+              if (!Array.isArray(db.peerReviews)) db.peerReviews = [];
+              if (idx >= 0) db.peerReviews[idx] = rec; else db.peerReviews.push(rec);
+              saved.push(rec);
+            });
+            if (!saved.length) throw new Error('Anda tidak dapat menilai diri sendiri.');
+            saveDb(db);
+            return { ok: true, reviews: saved };
+          }
+
+          case 'peer_saveGroup': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const g = b.group || {};
+            if (!norm(g.name)) throw new Error('Nama kelompok wajib diisi.');
+            const now = nowIso();
+            const id = norm(g.id) || uid('PGRP-');
+            const idx = (db.peerGroups || []).findIndex((x) => x.id === id);
+            const members = Array.isArray(g.members) ? g.members.slice() : [];
+            if (!members.some((m) => m.siswaId === sw.id)) {
+              members.unshift({ siswaId: sw.id, nama: sw.nama, role: 'Ketua / Koordinator' });
+            }
+            const rec = {
+              id,
+              kelas: norm(g.kelas) || sw.kelas,
+              gradeLevel: String(g.gradeLevel || sw.gradeLevel || '10'),
+              name: norm(g.name),
+              topic: norm(g.topic),
+              leaderId: norm(g.leaderId) || sw.id,
+              leaderName: norm(g.leaderName) || sw.nama,
+              members,
+              creationMode: norm(g.creationMode) || 'manual',
+              status: norm(g.status) || 'aktif',
+              createdAt: idx >= 0 ? db.peerGroups[idx].createdAt : now,
+              updatedAt: now
+            };
+            if (!Array.isArray(db.peerGroups)) db.peerGroups = [];
+            if (idx >= 0) db.peerGroups[idx] = rec; else db.peerGroups.push(rec);
+            saveDb(db);
+            return { ok: true, group: rec };
+          }
+
+          case 'peer_submitInterview': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const iv = b.interview || {};
+            const now = nowIso();
+            const id = `PIV-${sw.id}`;
+            const idx = (db.peerInterviews || []).findIndex((x) => x.id === id);
+            const cur = idx >= 0 ? db.peerInterviews[idx] : null;
+            const rec = {
+              id,
+              siswaId: sw.id,
+              studentName: sw.nama,
+              kelas: sw.kelas,
+              gradeLevel: String(sw.gradeLevel || '10'),
+              learningStyle: norm(iv.learningStyle) || 'Visual',
+              preferredRole: norm(iv.preferredRole) || 'Pembicara',
+              preferredTopics: Array.isArray(iv.preferredTopics) ? iv.preferredTopics : [],
+              speakingComfort: clamp(Number(iv.speakingComfort ?? 3), 1, 5),
+              collabNote: norm(iv.collabNote),
+              status: cur && cur.status === 'terbentuk' && !b.reopen ? 'terbentuk' : 'siap',
+              assignedGroupId: cur ? (cur.assignedGroupId || '') : '',
+              updatedAt: now
+            };
+            if (!Array.isArray(db.peerInterviews)) db.peerInterviews = [];
+            if (idx >= 0) db.peerInterviews[idx] = rec; else db.peerInterviews.push(rec);
+            saveDb(db);
+            return { ok: true, interview: rec };
+          }
+
+          case 'peer_saveTask': {
+            const actor = requireAuth(db, b.token, 'any');
+            const sw = actor.rec;
+            const t = b.task || {};
+            if (!norm(t.title) || !norm(t.instructions)) throw new Error('Judul dan instruksi tugas wajib diisi.');
+            const now = nowIso();
+            const id = norm(t.id) || uid('PTSK-');
+            const idx = (db.peerTasks || []).findIndex((x) => x.id === id);
+            const cur = idx >= 0 ? db.peerTasks[idx] : null;
+            const rec = {
+              id,
+              postId: norm(t.postId),
+              creatorId: cur ? cur.creatorId : (sw.id || sw.email || 'GURU'),
+              creatorName: cur ? cur.creatorName : (sw.nama || 'Guru'),
+              groupId: norm(t.groupId),
+              groupName: norm(t.groupName),
+              kelas: norm(t.kelas) || (cur ? cur.kelas : (sw.kelas || '')),
+              title: norm(t.title),
+              instructions: String(t.instructions || ''),
+              targetType: norm(t.targetType) || 'class',
+              targetIds: Array.isArray(t.targetIds) ? t.targetIds : [],
+              rubric: Array.isArray(t.rubric) ? t.rubric : [],
+              assessmentEnabled: t.assessmentEnabled !== false,
+              createdAt: cur ? cur.createdAt : now,
+              updatedAt: now
+            };
+            if (!Array.isArray(db.peerTasks)) db.peerTasks = [];
+            if (idx >= 0) db.peerTasks[idx] = rec; else db.peerTasks.push(rec);
+            saveDb(db);
+            return { ok: true, task: rec };
+          }
+
+          case 'peer_deleteTask': {
+            const actor = requireAuth(db, b.token, 'any');
+            const sw = actor.rec;
+            const id = norm(b.taskId);
+            const cur = (db.peerTasks || []).find((x) => x.id === id);
+            if (!cur) return { ok: true };
+            if (actor.role !== 'guru' && cur.creatorId !== sw.id) {
+              const curGrp = cur.groupId ? (db.peerGroups || []).find((g) => g.id === cur.groupId) : null;
+              const inGrp = curGrp && (curGrp.leaderId === sw.id || (curGrp.members || []).some((m) => m.siswaId === sw.id));
+              if (!inGrp) throw new Error('Hanya pembuat tugas, anggota kelompok, atau guru yang dapat menghapus tugas audiens ini.');
+            }
+            db.peerTasks = (db.peerTasks || []).filter((t) => t.id !== id);
+            db.peerTaskSubs = (db.peerTaskSubs || []).filter((s) => s.taskId !== id);
+            saveDb(db);
+            return { ok: true };
+          }
+
+          case 'peer_submitTaskWork': {
+            const actor = requireAuth(db, b.token, 'siswa');
+            const sw = actor.rec;
+            const taskId = norm(b.taskId);
+            const now = nowIso();
+            const id = `PTSUB-${taskId}-${sw.id}`;
+            const idx = (db.peerTaskSubs || []).findIndex((x) => x.id === id);
+            const cur = idx >= 0 ? db.peerTaskSubs[idx] : null;
+            const rec = {
+              id,
+              taskId,
+              siswaId: sw.id,
+              studentName: sw.nama,
+              kelas: sw.kelas,
+              answerText: String(b.answerText || ''),
+              fileUrl: norm(b.fileUrl) || (b.filePayload && b.filePayload.fileName ? `#local-file:${b.filePayload.fileName}` : (cur ? cur.fileUrl : '')),
+              fileName: (b.filePayload && b.filePayload.fileName) || norm(b.fileName) || (cur ? cur.fileName : ''),
+              score: cur ? cur.score : null,
+              comment: cur ? cur.comment : '',
+              gradedBy: cur ? cur.gradedBy : '',
+              submittedAt: now,
+              gradedAt: cur ? cur.gradedAt : ''
+            };
+            if (!Array.isArray(db.peerTaskSubs)) db.peerTaskSubs = [];
+            if (idx >= 0) db.peerTaskSubs[idx] = rec; else db.peerTaskSubs.push(rec);
+            saveDb(db);
+            return { ok: true, submission: rec };
+          }
+
+          case 'peer_gradeTaskWork': {
+            const actor = requireAuth(db, b.token, 'any');
+            const sub = (db.peerTaskSubs || []).find((x) => x.id === norm(b.submissionId));
+            if (!sub) throw new Error('Jawaban tugas tidak ditemukan.');
+            sub.score = clamp(Number(b.score ?? 75), 0, 98);
+            sub.comment = norm(b.comment);
+            sub.gradedBy = actor.rec.nama + (actor.role === 'guru' ? ' (Guru)' : ' (Penilai Sebaya)');
+            sub.gradedAt = nowIso();
+            saveDb(db);
+            return { ok: true, submission: sub };
+          }
+
+          case 't_peerBootstrap': {
+            requireAuth(db, b.token, 'guru');
+            return {
+              ok: true,
+              posts: (db.peerPosts || []).slice().sort((a, c) => String(c.createdAt || '').localeCompare(String(a.createdAt || ''))),
+              reviews: db.peerReviews || [],
+              groups: db.peerGroups || [],
+              interviews: db.peerInterviews || [],
+              tasks: db.peerTasks || [],
+              taskSubmissions: db.peerTaskSubs || [],
+              peerAvgs: computePeerAvgsLocal(db)
+            };
+          }
+
+          case 't_peerGenerateGroups': {
+            requireAuth(db, b.token, 'guru');
+            const kelas = norm(b.kelas).toUpperCase();
+            if (!kelas) throw new Error('Pilih kelas terlebih dahulu.');
+            const groupCount = clamp(Number(b.groupCount || 4), 2, 12);
+            const topics = Array.isArray(b.topics) ? b.topics.filter(Boolean) : [];
+            const ivs = (db.peerInterviews || []).filter((iv) => norm(iv.kelas).toUpperCase() === kelas);
+            if (ivs.length < 2) throw new Error(`Minimal 2 siswa di kelas ${kelas} sudah mengisi form wawancara kepribadian terlebih dahulu.`);
+            const roleRank = { Pemimpin: 1, Pembicara: 2, 'Kreator Media': 3, 'Peneliti Materi': 4, Moderator: 5 };
+            ivs.sort((a, c) => ((roleRank[a.preferredRole] || 9) - (roleRank[c.preferredRole] || 9)) || (Number(c.speakingComfort || 3) - Number(a.speakingComfort || 3)));
+            const actualCount = Math.min(groupCount, ivs.length);
+            const buckets = Array.from({ length: actualCount }, () => []);
+            ivs.forEach((iv, idx) => {
+              const round = Math.floor(idx / actualCount);
+              const pos = idx % actualCount;
+              const bi = round % 2 === 0 ? pos : (actualCount - 1 - pos);
+              buckets[bi].push(iv);
+            });
+            const now = nowIso();
+            const createdGroups = [];
+            buckets.forEach((mList, idx) => {
+              if (!mList.length) return;
+              const leader = mList.slice().sort((a, c) => ((c.preferredRole === 'Pemimpin' ? 10 : 0) + Number(c.speakingComfort || 3)) - ((a.preferredRole === 'Pemimpin' ? 10 : 0) + Number(a.speakingComfort || 3)))[0];
+              const tCnt = {};
+              mList.forEach((m) => (m.preferredTopics || []).forEach((tp) => { tCnt[tp] = (tCnt[tp] || 0) + 1; }));
+              const topTopic = topics[idx] || Object.keys(tCnt).sort((a, c) => tCnt[c] - tCnt[a])[0] || `Materi Kelompok ${idx + 1}`;
+              const gid = uid('PGRP-');
+              const grp = {
+                id: gid,
+                kelas,
+                gradeLevel: leader.gradeLevel || '10',
+                name: `Kelompok ${idx + 1} (${kelas})`,
+                topic: topTopic,
+                leaderId: leader.siswaId,
+                leaderName: leader.studentName,
+                members: mList.map((m) => ({ siswaId: m.siswaId, nama: m.studentName, role: m.preferredRole || 'Anggota', personality: m.learningStyle || 'Visual', speakingLevel: m.speakingComfort })),
+                creationMode: 'interview_auto',
+                status: 'aktif',
+                createdAt: now,
+                updatedAt: now
+              };
+              db.peerGroups.push(grp);
+              createdGroups.push(grp);
+              mList.forEach((m) => { m.status = 'terbentuk'; m.assignedGroupId = gid; m.updatedAt = now; });
+            });
+            saveDb(db);
+            return { ok: true, groups: createdGroups };
+          }
+
+          case 't_peerOverrideScore': {
+            const actor = requireAuth(db, b.token, 'guru');
+            const post = (db.peerPosts || []).find((x) => x.id === norm(b.postId));
+            if (!post) throw new Error('Karya/presentasi tidak ditemukan.');
+            const sid = norm(b.siswaId);
+            if (!post.teacherOverrides) post.teacherOverrides = {};
+            if (b.score === '' || b.score === null || b.score === undefined) delete post.teacherOverrides[sid];
+            else post.teacherOverrides[sid] = { score: clamp(Number(b.score), 0, 98), note: norm(b.note), updatedBy: actor.rec.nama, updatedAt: nowIso() };
+            post.updatedAt = nowIso();
+            saveDb(db);
+            return { ok: true, post };
+          }
+
+          case 't_peerDeletePost': {
+            requireAuth(db, b.token, 'guru');
+            const id = norm(b.postId);
+            const linkedTaskIds = new Set((db.peerTasks || []).filter((t) => t.postId === id).map((t) => t.id));
+            db.peerPosts = (db.peerPosts || []).filter((p) => p.id !== id);
+            db.peerReviews = (db.peerReviews || []).filter((r) => r.postId !== id);
+            db.peerTasks = (db.peerTasks || []).filter((t) => t.postId !== id);
+            db.peerTaskSubs = (db.peerTaskSubs || []).filter((s) => !linkedTaskIds.has(s.taskId));
+            saveDb(db);
+            return { ok: true };
           }
 
           default:

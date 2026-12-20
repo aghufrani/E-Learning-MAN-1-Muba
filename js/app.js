@@ -4220,7 +4220,7 @@
             : state.tTab === 'examgen'
             ? (window.ExamGenUi ? window.ExamGenUi.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules }) : '')
             : state.tTab === 'analisis'
-            ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, settings: state.tSettings, info: state.info }) : '')
+            ? (window.AnalisisReport ? window.AnalisisReport.renderTab({ semesters: state.semesters, courses: state.courses, modules: state.modules, students: state.tStudents, progress: state.tProgress, activities: state.tActivities, settings: state.tSettings, info: state.info }) : '')
             : state.tTab === 'grades'
             ? renderTeacherGradesTab()
             : state.tTab === 'activity'
@@ -5489,6 +5489,7 @@
         modules: state.modules,
         students: state.tStudents,
         progress: state.tProgress,
+        activities: state.tActivities,
         settings: state.tSettings,
         info: state.info,
         render,

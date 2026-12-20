@@ -518,9 +518,9 @@
       example: 'Impor bank soal Excel, sesuaikan Kop & TTD, lalu unduh 3 dokumen sekaligus.'
     },
     t_analisis: {
-      title: 'Laporan Analisis, Remedial & Pengayaan Excel',
-      desc: 'Menghasilkan file Excel analisis butir soal, daftar remedial, dan pengayaan dari data OMR, Modul, atau input nilai akhir manual (mode Asli/Laporan).',
-      example: 'Pilih sumber "Input Manual" untuk memasukkan nilai akhir saja dan analisis butir terisi otomatis.'
+      title: 'Laporan Analisis Menyeluruh, Remedial & Pengayaan',
+      desc: 'Menghasilkan laporan Excel & PDF 1 halaman: Analisis Menyeluruh LMS (Pretes, Modul, Penilaian Sebaya, UH OMR, Remedial hingga Rapor dengan indikator fleksibel) maupun analisis butir soal OMR/manual.',
+      example: 'Pilih sumber "Analisis Menyeluruh LMS" untuk mengganti nomor soal menjadi indikator tiap penilaian hingga Nilai Rapor dalam 1 halaman.'
     },
     t_grades: {
       title: 'Rekap Nilai Modul & Penilaian AI',

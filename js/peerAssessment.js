@@ -5036,7 +5036,7 @@
   </table>
   <div class="ttd">
     <div>Mengetahui,<br/>Kepala Madrasah<br/><br/><br/><strong>Muhammad Yamin, S.Pd., M.Pd.</strong><br/>NIP. 197805052005011008</div>
-    <div>Guru Mata Pelajaran<br/><br/><br/><br/><strong>Pengelola Utama LMS PAI</strong></div>
+    <div>Guru Mata Pelajaran<div style="min-height:48px;">${window.LmsTeacherSignature ? window.LmsTeacherSignature.renderHtmlImg('Pengelola Utama LMS PAI', 44, 'center') : ''}</div><strong>Pengelola Utama LMS PAI</strong></div>
     <div>Sekayu, ${new Date().toLocaleDateString('id-ID')}<br/>Ketua Kelompok<br/><br/><br/><strong>${esc(grp.leaderName || '-')}</strong></div>
   </div>
 </body></html>`);

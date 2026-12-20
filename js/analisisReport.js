@@ -1579,6 +1579,17 @@
       wsA.getCell(sigName, rightSigCol).value = meta.teacherName;
       wsA.getCell(sigNip, rightSigCol).value = meta.teacherNip;
 
+      if (window.LmsTeacherSignature) {
+        const b64 = window.LmsTeacherSignature.getPngBase64(meta.teacherName);
+        if (b64) {
+          const sigImgIdA = wb.addImage({ base64: b64, extension: 'png' });
+          wsA.addImage(sigImgIdA, {
+            tl: { col: rightSigCol - 1, row: sig2 },
+            ext: { width: 120, height: 48 }
+          });
+        }
+      }
+
       // Lebar kolom Sheet Analisis (indikator lebar proporsional vs soal OMR 30 nomor)
       const colsA = [{ width: 5 }, { width: isComp ? 34 : 38 }];
       const indWidth = isComp ? (Q <= 7 ? 12.5 : Q <= 11 ? 10 : 8.8) : 5.5;
@@ -1688,6 +1699,17 @@
         ws.getCell(sigTop + 1, 7).value = `${meta.teacherTitlePrefix} ${subjForCls}`.trim();
         ws.getCell(sigTop + 5, 7).value = meta.teacherName;
         ws.getCell(sigTop + 6, 7).value = meta.teacherNip;
+
+        if (window.LmsTeacherSignature) {
+          const b64 = window.LmsTeacherSignature.getPngBase64(meta.teacherName);
+          if (b64) {
+            const sigImgId = wb.addImage({ base64: b64, extension: 'png' });
+            ws.addImage(sigImgId, {
+              tl: { col: 6, row: sigTop + 1 },
+              ext: { width: 120, height: 48 }
+            });
+          }
+        }
 
         ws.columns = [
           { width: 6 }, { width: 38 },
@@ -2262,7 +2284,10 @@
 
               <!-- Pejabat Penandatangan -->
               <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div class="font-extrabold text-slate-800">Pejabat Penandatangan &amp; Titimangsa Laporan</div>
+                <div class="flex items-center justify-between gap-2">
+                  <div class="font-extrabold text-slate-800">Pejabat Penandatangan &amp; Titimangsa Laporan</div>
+                  <button type="button" id="btnArConfigTtd" class="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-extrabold text-[10.5px]">✍️ Atur PNG TTD</button>
+                </div>
                 <div>
                   <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Kota &amp; Tanggal Laporan</label>
                   <input type="text" data-ar-meta="cityDate" value="${esc(meta.cityDate)}" placeholder="Sekayu, 30 Juni 2026" class="w-full px-2.5 py-1.5 rounded-lg border bg-white font-bold" />
@@ -2382,7 +2407,7 @@
                   <div class="text-right sm:text-left sm:pl-12">
                     <div>${esc(meta.cityDate)}</div>
                     <div>${esc(`${meta.teacherTitlePrefix} ${resolveSubjectForClass(previewDs.kelasLabel, meta)}`.trim())}</div>
-                    <div class="h-8"></div>
+                    <div class="min-h-[46px] flex items-center">${window.LmsTeacherSignature ? window.LmsTeacherSignature.renderHtmlImg(meta.teacherName, 44, 'left') : ''}</div>
                     <div class="font-extrabold underline">${esc(meta.teacherName)}</div>
                     <div>${esc(meta.teacherNip)}</div>
                   </div>
@@ -3118,6 +3143,11 @@
       });
     });
 
+    document.getElementById('btnArConfigTtd')?.addEventListener('click', () => {
+      if (window.LmsTeacherSignature && window.LmsTeacherSignature.openConfigModal) {
+        window.LmsTeacherSignature.openConfigModal(host, arState.meta.teacherName);
+      }
+    });
     document.getElementById('btnArPrintPdf')?.addEventListener('click', () => {
       openPrintPdfLaporan(host);
     });
@@ -3225,7 +3255,7 @@
           <div class="sig-box">
             <div>${esc(meta.cityDate)}</div>
             <div>${esc(meta.teacherTitlePrefix)} ${esc(subjEff || resolveSubjectForClass(clsLabel, meta))}</div>
-            <div class="sig-space"></div>
+            <div class="sig-space">${window.LmsTeacherSignature ? window.LmsTeacherSignature.renderHtmlImg(meta.teacherName, 44, 'left') : ''}</div>
             <div class="sig-name">${esc(meta.teacherName)}</div>
             <div class="sig-nip">${esc(meta.teacherNip)}</div>
           </div>

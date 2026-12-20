@@ -263,7 +263,7 @@
           <td style="width:45%;vertical-align:top;">
             <div>${esc(egState.cityDate)}</div>
             <div>${esc(egState.teacherTitle)}</div>
-            <div style="height:56px;"></div>
+            <div style="min-height:56px;">${window.LmsTeacherSignature ? window.LmsTeacherSignature.renderHtmlImg(egState.teacherName, 48, 'left') : ''}</div>
             <div style="font-weight:bold;">${esc(egState.teacherName)}</div>
             <div>${esc(egState.teacherNip)}</div>
           </td>

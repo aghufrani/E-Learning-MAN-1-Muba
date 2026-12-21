@@ -5,7 +5,22 @@
  */
 (function () {
   const STORAGE_KEY = 'lms_teacher_ttd_png_v1';
+  const ENABLED_KEY = 'lms_teacher_ttd_enabled_v1';
   const memCache = {};
+
+  function isEnabled() {
+    try {
+      return localStorage.getItem(ENABLED_KEY) !== '0';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setEnabled(val) {
+    try {
+      localStorage.setItem(ENABLED_KEY, val ? '1' : '0');
+    } catch (e) {}
+  }
 
   function norm(s) {
     return String(s == null ? '' : s).trim();
@@ -71,7 +86,8 @@
     return dataUrl;
   }
 
-  function getPngDataUrl(teacherName) {
+  function getPngDataUrl(teacherName, ignoreEnabled) {
+    if (!ignoreEnabled && !isEnabled()) return '';
     try {
       const custom = localStorage.getItem(STORAGE_KEY) || '';
       if (custom.indexOf('data:image/png;base64,') === 0) return custom;
@@ -108,8 +124,9 @@
 
   function openConfigModal(host, teacherName) {
     if (!host || !host.openModal) return;
-    const curUrl = getPngDataUrl(teacherName);
+    const curUrl = getPngDataUrl(teacherName, true);
     const isCust = hasCustom();
+    const enabled = isEnabled();
     host.openModal(`
       <div class="p-5 sm:p-6 space-y-4 text-xs max-w-lg mx-auto">
         <div class="flex items-start justify-between border-b pb-3">
@@ -120,7 +137,15 @@
           <button type="button" id="btnClsTtdModal" class="font-bold text-slate-400 text-base">✕</button>
         </div>
 
-        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1.5">
+        <label class="p-3 rounded-xl border ${enabled ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-slate-100 border-slate-300 text-slate-700'} flex items-center justify-between gap-3 cursor-pointer">
+          <div>
+            <div class="font-extrabold">Sertakan TTD PNG Otomatis di Semua Laporan</div>
+            <div class="text-[10.5px] opacity-80">${enabled ? 'Aktif — TTD PNG otomatis muncul di kolom Guru Mapel.' : 'Nonaktif — Kolom TTD Guru Mapel dikosongkan untuk TTD basah.'}</div>
+          </div>
+          <input type="checkbox" id="chkTtdEnabled" ${enabled ? 'checked' : ''} class="w-4 h-4 rounded text-emerald-700" />
+        </label>
+
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-1.5 ${enabled ? '' : 'opacity-50'}">
           <div id="ttdStatusLabel" class="text-[11px] font-bold text-slate-600">Pratinjau TTD Aktif (${isCust ? 'PNG Kustom Anda' : 'Otomatis Tergenerate'}):</div>
           <div class="bg-white rounded-xl border border-dashed border-slate-300 p-2.5 flex items-center justify-center min-h-[76px]">
             <img id="ttdPreviewImg" src="${curUrl}" alt="TTD Guru Mapel" style="height:56px;width:auto;object-fit:contain;" />
@@ -163,6 +188,13 @@
     };
     document.getElementById('btnClsTtdModal')?.addEventListener('click', closeAndRefresh);
     document.getElementById('btnDoneTtdModal')?.addEventListener('click', closeAndRefresh);
+    document.getElementById('chkTtdEnabled')?.addEventListener('change', (e) => {
+      setEnabled(Boolean(e.target.checked));
+      if (host.showToast) {
+        host.showToast(e.target.checked ? 'TTD PNG otomatis diaktifkan!' : 'TTD PNG otomatis dinonaktifkan (kolom TTD dikosongkan).', 'info');
+      }
+      openConfigModal(host, teacherName);
+    });
 
     // Canvas Drawing Pad (Mouse + Touch HP)
     const pad = document.getElementById('ttdDrawCanvas');
@@ -261,6 +293,8 @@
   }
 
   window.LmsTeacherSignature = {
+    isEnabled,
+    setEnabled,
     getPngDataUrl,
     getPngBase64,
     renderHtmlImg,

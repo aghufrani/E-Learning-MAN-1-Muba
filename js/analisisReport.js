@@ -1858,6 +1858,148 @@
   }
 
   /* ===================== RENDER UI TAB ANALISIS, REMEDIAL & PENGAYAAN ===================== */
+  const AR_DRAFTS_KEY = 'lms_ar_saved_reports_v1';
+
+  function loadSavedDrafts() {
+    try {
+      const raw = localStorage.getItem(AR_DRAFTS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveDraftsList(list) {
+    try {
+      localStorage.setItem(AR_DRAFTS_KEY, JSON.stringify(list || []));
+    } catch (e) {}
+  }
+
+  function captureCurrentDraftSnapshot(name) {
+    return {
+      id: 'ARD-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+      name: norm(name) || `Laporan ${arState.meta.subject || 'Mapel'} (${(arState.selectedClasses || []).join(', ') || 'Semua'})`,
+      savedAt: new Date().toISOString(),
+      sourceType: arState.sourceType,
+      selectedExamId: arState.selectedExamId,
+      selectedCourseId: arState.selectedCourseId,
+      compModuleFilter: arState.compModuleFilter,
+      compShowDelta: arState.compShowDelta,
+      compIndicators: JSON.parse(JSON.stringify(arState.compIndicators || [])),
+      selectedClasses: JSON.parse(JSON.stringify(arState.selectedClasses || [])),
+      excelLayout: arState.excelLayout,
+      paperSize: arState.paperSize,
+      orientation: arState.orientation,
+      fileMode: arState.fileMode,
+      meta: JSON.parse(JSON.stringify(arState.meta || {})),
+      manualScores: JSON.parse(JSON.stringify(arState.manualScores || {})),
+      manualCorrectByQ: JSON.parse(JSON.stringify(arState.manualCorrectByQ || {})),
+      manipSeed: arState.manipSeed,
+      manipMode: arState.manipMode,
+      remOption: arState.remOption,
+      remMixOptions: JSON.parse(JSON.stringify(arState.remMixOptions || [])),
+      manualRemItems: JSON.parse(JSON.stringify(arState.manualRemItems || {}))
+    };
+  }
+
+  function applyDraftSnapshot(draft) {
+    if (!draft) return;
+    if (draft.sourceType) arState.sourceType = draft.sourceType;
+    if (draft.selectedExamId !== undefined) arState.selectedExamId = draft.selectedExamId;
+    if (draft.selectedCourseId !== undefined) arState.selectedCourseId = draft.selectedCourseId;
+    if (draft.compModuleFilter !== undefined) arState.compModuleFilter = draft.compModuleFilter;
+    if (draft.compShowDelta !== undefined) arState.compShowDelta = Boolean(draft.compShowDelta);
+    if (Array.isArray(draft.compIndicators)) arState.compIndicators = JSON.parse(JSON.stringify(draft.compIndicators));
+    if (Array.isArray(draft.selectedClasses)) arState.selectedClasses = JSON.parse(JSON.stringify(draft.selectedClasses));
+    if (draft.excelLayout) arState.excelLayout = draft.excelLayout;
+    if (draft.paperSize) arState.paperSize = draft.paperSize;
+    if (draft.orientation) arState.orientation = draft.orientation;
+    if (draft.fileMode) arState.fileMode = draft.fileMode;
+    if (draft.meta) arState.meta = { ...arState.meta, ...JSON.parse(JSON.stringify(draft.meta)) };
+    if (draft.manualScores) arState.manualScores = JSON.parse(JSON.stringify(draft.manualScores));
+    if (draft.manualCorrectByQ) arState.manualCorrectByQ = JSON.parse(JSON.stringify(draft.manualCorrectByQ));
+    if (draft.manipSeed !== undefined) arState.manipSeed = draft.manipSeed;
+    if (draft.manipMode) arState.manipMode = draft.manipMode;
+    if (draft.remOption) arState.remOption = draft.remOption;
+    if (Array.isArray(draft.remMixOptions)) arState.remMixOptions = JSON.parse(JSON.stringify(draft.remMixOptions));
+    if (draft.manualRemItems) arState.manualRemItems = JSON.parse(JSON.stringify(draft.manualRemItems));
+  }
+
+  function openSavedDraftsModal(host) {
+    if (!host || !host.openModal) return;
+    const drafts = loadSavedDrafts();
+    host.openModal(`
+      <div class="p-5 sm:p-6 space-y-4 text-xs max-w-2xl mx-auto">
+        <div class="flex items-start justify-between border-b pb-3">
+          <div>
+            <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[10px]">📂 DRAF LAPORAN TERSIMPAN</span>
+            <h3 class="text-base font-extrabold text-slate-900 mt-1">Muat &amp; Edit Laporan Tersimpan (${drafts.length})</h3>
+          </div>
+          <button type="button" id="btnClsDraftsModal" class="font-bold text-slate-400 text-base">✕</button>
+        </div>
+
+        ${
+          drafts.length === 0
+            ? `<div class="p-8 text-center text-slate-500 border border-dashed border-slate-300 rounded-xl">Belum ada draf laporan yang disimpan. Klik <strong>💾 Simpan Draf</strong> untuk menyimpan laporan saat ini.</div>`
+            : `<div class="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+                ${drafts.map((d) => `
+                  <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div class="min-w-0 space-y-0.5">
+                      <div class="font-extrabold text-slate-900 text-sm truncate">${esc(d.name)}</div>
+                      <div class="text-[11px] text-slate-500">
+                        Sumber: <strong>${esc(d.sourceType)}</strong> • Kelas: <strong>${esc((d.selectedClasses || []).join(', ') || 'Semua')}</strong> • Disimpan: ${new Date(d.savedAt).toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5 shrink-0">
+                      <button type="button" data-ar-load-draft="${esc(d.id)}" class="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold">✏️ Muat &amp; Edit</button>
+                      <button type="button" data-ar-overwrite-draft="${esc(d.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold" title="Timpa dengan kondisi laporan saat ini">💾 Timpa</button>
+                      <button type="button" data-ar-del-draft="${esc(d.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold">🗑️</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>`
+        }
+      </div>
+    `);
+    document.getElementById('btnClsDraftsModal')?.addEventListener('click', host.closeModal);
+    document.querySelectorAll('[data-ar-load-draft]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-ar-load-draft');
+        const found = loadSavedDrafts().find((x) => x.id === id);
+        if (!found) return;
+        applyDraftSnapshot(found);
+        host.closeModal();
+        if (host.showToast) host.showToast(`Draf "${found.name}" dimuat! Silakan edit atau ekspor.`, 'success');
+        if (host.render) host.render();
+      });
+    });
+    document.querySelectorAll('[data-ar-overwrite-draft]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-ar-overwrite-draft');
+        const list = loadSavedDrafts();
+        const idx = list.findIndex((x) => x.id === id);
+        if (idx < 0) return;
+        const snap = captureCurrentDraftSnapshot(list[idx].name);
+        snap.id = id;
+        list[idx] = snap;
+        saveDraftsList(list);
+        if (host.showToast) host.showToast(`Draf "${snap.name}" diperbarui!`, 'success');
+        openSavedDraftsModal(host);
+      });
+    });
+    document.querySelectorAll('[data-ar-del-draft]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.getAttribute('data-ar-del-draft');
+        const next = loadSavedDrafts().filter((x) => x.id !== id);
+        saveDraftsList(next);
+        if (host.showToast) host.showToast('Draf laporan dihapus.', 'info');
+        openSavedDraftsModal(host);
+        if (host.render) host.render();
+      });
+    });
+  }
+
   function renderTab(host) {
     if (!arState.loaded) {
       return `
@@ -1899,6 +2041,12 @@
             <p class="text-xs text-slate-200 mt-1 leading-relaxed">Buat laporan Excel siap cetak lengkap dengan rumus hidup Excel, daya serap per nomor soal, daftar remedial/pengayaan, serta tanda tangan Kepala Madrasah &amp; Guru Mapel.</p>
           </div>
           <div class="flex flex-wrap gap-2.5 shrink-0">
+            <button type="button" id="btnArSaveDraft" class="min-h-[44px] px-3.5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-xs sm:text-sm shadow-sm inline-flex items-center gap-1.5 transition">
+              💾 Simpan Draf
+            </button>
+            <button type="button" id="btnArOpenDrafts" class="min-h-[44px] px-3.5 py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/30 font-extrabold text-xs sm:text-sm shadow-sm inline-flex items-center gap-1.5 transition">
+              📂 Draf (${loadSavedDrafts().length})
+            </button>
             <button type="button" id="btnArPrintPdf" class="min-h-[44px] px-4 py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/30 font-extrabold text-xs sm:text-sm shadow-sm inline-flex items-center gap-2 transition">
               🖨️ Cetak / PDF Siap Print
             </button>
@@ -3143,6 +3291,20 @@
       });
     });
 
+    document.getElementById('btnArSaveDraft')?.addEventListener('click', () => {
+      const defName = `Laporan ${arState.meta.subject || 'Mapel'} (${(arState.selectedClasses || []).join(', ') || 'Semua'})`;
+      const name = prompt('Beri nama draf laporan ini agar mudah dibuka & diedit nanti:', defName);
+      if (name === null) return;
+      const list = loadSavedDrafts();
+      const snap = captureCurrentDraftSnapshot(name);
+      list.unshift(snap);
+      saveDraftsList(list.slice(0, 30));
+      if (host.showToast) host.showToast(`Draf "${snap.name}" disimpan!`, 'success');
+      if (host.render) host.render();
+    });
+    document.getElementById('btnArOpenDrafts')?.addEventListener('click', () => {
+      openSavedDraftsModal(host);
+    });
     document.getElementById('btnArConfigTtd')?.addEventListener('click', () => {
       if (window.LmsTeacherSignature && window.LmsTeacherSignature.openConfigModal) {
         window.LmsTeacherSignature.openConfigModal(host, arState.meta.teacherName);

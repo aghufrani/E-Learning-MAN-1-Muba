@@ -942,7 +942,7 @@
           <div style="font-size:12px;font-weight:700;">KANTOR KEMENTERIAN AGAMA KABUPATEN MUSI BANYUASIN</div>
           <div style="font-size:15px;font-weight:900;">MADRASAH ALIYAH NEGERI 1 MUSI BANYUASIN</div>
           <div style="font-size:10px;font-style:italic;">Jalan Kolonel Wahid Udin No. 570, Kel. Serasan Jaya, Kec. Sekayu • Email: mansekayu@kemenag.go.id</div>`)}</div>
-        <div style="text-align:center;font-weight:900;font-size:13px;margin:6px 0;">SOAL ASESMEN — ${esc(exam.title.toUpperCase())} (TP ${esc(exam.tahunPelajaran || '2026/2027')})</div>
+        <div style="text-align:center;font-weight:900;font-size:13px;margin:6px 0;">ASESMEN — ${esc(exam.title.toUpperCase())} (TP ${esc(exam.tahunPelajaran || '2026/2027')})</div>
         <table class="meta-tbl">
           <tr><td><strong>Mata Pelajaran</strong></td><td>: ${esc(exam.subject)}</td><td><strong>Bentuk Soal</strong></td><td>: PG, PG Kompleks, Isian Singkat</td></tr>
           <tr><td><strong>Kelas / Semester</strong></td><td>: ${esc(kelasStr)} / ${esc(exam.semester || 'Ganjil')}</td><td><strong>Jumlah Soal</strong></td><td>: ${qs.length} (Sistem Acak Tanpa Nomor)</td></tr>

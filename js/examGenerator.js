@@ -8,7 +8,7 @@
  * - Kustomisasi Penuh Kop/Header Madrasah & Kolom Tanda Tangan (Kamad & Guru)
  * - Export Word (.doc) & PDF siap cetak untuk:
  *   1) Lembar Soal + Kunci Jawaban
- *   2) Kisi-Kisi Soal
+ *   2) Kisi-Kisi
  *   3) Kartu Soal
  */
 (function () {
@@ -27,7 +27,7 @@
     cityDate: 'Sekayu, Oktober 2026',
     headmasterTitle: 'Kepala Madrasah',
     headmasterName: 'Muhammad Yamin, S.Pd, M.Pd',
-    headmasterNip: 'NIP. 197001221997032004',
+    headmasterNip: 'NIP. 197805052005011008',
     teacherTitle: 'Guru Mata Pelajaran',
     teacherName: 'Azzam Ghufrani, BA',
     teacherNip: 'NIP. 199801072024211011',
@@ -39,6 +39,76 @@
     paperSize: 'A4', // 'A4' | 'F4' | 'Legal' | 'Letter'
     questions: []
   };
+
+  const presetKey = 'lms.examGenerator.presets.v1';
+  const presetFields = Object.keys(egState).filter(key =>
+    typeof egState[key] === 'string' && !key.startsWith('lms') && key !== 'omrExamId');
+  let activePreset = '';
+  function readPresets() {
+    const list = JSON.parse(localStorage.getItem(presetKey) || '[]');
+    if (!Array.isArray(list)) throw new Error('Format preset tidak valid');
+    return list.filter(p => p && typeof p.name === 'string' && p.settings);
+  }
+
+  function presetControls() {
+    let presets;
+    try { presets = readPresets(); }
+    catch { return '<p class="text-rose-700">Preset tidak dapat dibaca. Periksa penyimpanan browser.</p>'; }
+    return `<div class="rounded-xl bg-slate-50 p-3 space-y-2">
+      <div class="flex gap-2 flex-wrap">
+        <select id="egPreset" aria-label="Preset tersimpan" class="flex-1 min-w-0 border rounded-lg p-2">
+          <option value="">Pilih preset tersimpan</option>
+          ${presets.map(p => `<option value="${esc(p.name)}" ${activePreset === p.name ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+        </select>
+        <button type="button" id="egApply" class="rounded-lg px-3 border bg-white font-bold">Terapkan</button>
+        <button type="button" id="egDelete" class="text-rose-700 font-bold px-2">Hapus preset</button>
+      </div>
+      <div class="flex gap-2">
+        <input id="egPresetName" aria-label="Nama preset" placeholder="Nama preset" maxlength="80" value="${esc(activePreset)}" class="flex-1 min-w-0 border rounded-lg p-2">
+        <button type="button" id="egSave" class="rounded-lg px-3 bg-emerald-700 text-white font-bold">Simpan preset</button>
+      </div>
+      <p class="text-xs text-slate-600">Preset menyimpan pengaturan dokumen di browser ini. Soal dan gambar TTD disimpan terpisah.</p>
+    </div>`;
+  }
+
+  function bindPresets(host) {
+    const select = document.getElementById('egPreset');
+    const input = document.getElementById('egPresetName');
+    if (!select || !input) return;
+    select.addEventListener('change', () => { input.value = select.value; });
+    for (const action of ['Save', 'Apply', 'Delete']) {
+      document.getElementById('eg' + action).addEventListener('click', () => {
+        const name = action === 'Save' ? input.value.trim() : select.value;
+        if (!name) return host.showToast(action === 'Save' ? 'Masukkan nama preset.' : 'Pilih preset dahulu.', 'warning');
+        try {
+          const list = readPresets();
+          const item = list.find(p => p.name === name);
+          if (action === 'Save') {
+            if (item && !window.confirm(`Perbarui preset "${name}" dengan pengaturan saat ini?`)) return;
+            const settings = Object.fromEntries(presetFields.map(k => [k, egState[k]]));
+            if (item) item.settings = settings;
+            else list.push({ name, settings });
+            localStorage.setItem(presetKey, JSON.stringify(list));
+          } else {
+            if (!item) return host.showToast('Preset tidak ditemukan.', 'warning');
+            if (action === 'Delete') {
+              if (!window.confirm(`Hapus preset "${name}"?`)) return;
+              localStorage.setItem(presetKey, JSON.stringify(list.filter(p => p !== item)));
+            } else {
+              for (const key of presetFields) {
+                if (typeof item.settings[key] === 'string') egState[key] = item.settings[key];
+              }
+            }
+          }
+        } catch {
+          return host.showToast('Preset gagal diproses. Periksa ruang penyimpanan browser.', 'error');
+        }
+        activePreset = action === 'Delete' ? '' : name;
+        host.render();
+        host.showToast({ Save: 'Preset disimpan.', Apply: 'Preset diterapkan.', Delete: 'Preset dihapus.' }[action], 'success');
+      });
+    }
+  }
 
   const DOC_PAPERS = {
     A4: { label: 'A4 (21.0 × 29.7 cm)', cssSize: '210mm 297mm', sheetW: '210mm', wordSize: '21.0cm 29.7cm' },
@@ -364,7 +434,7 @@
       keyHtml += `<div style="font-weight:bold;margin-top:6px;">C. Isian Singkat</div>${keyGrid(isQs, (q) => (q.answer || []).join(' / '))}`;
     }
 
-    return buildKopAndMetaHtml(`SOAL ${egState.examType}`) + body + keyHtml + buildSignatureHtml();
+    return buildKopAndMetaHtml(egState.examType) + body + keyHtml + buildSignatureHtml();
   }
 
   function buildKisiKisiHtml() {
@@ -401,7 +471,7 @@
         <tbody>${rows}</tbody>
       </table>
     `;
-    return buildKopAndMetaHtml(`KISI-KISI SOAL ${egState.examType}`) + tbl + buildSignatureHtml();
+    return buildKopAndMetaHtml(`KISI-KISI ${egState.examType}`) + tbl + buildSignatureHtml();
   }
 
   function buildKartuSoalHtml() {
@@ -579,6 +649,7 @@
           <!-- Kiri: Kustomisasi Kop, Metadata & TTD -->
           <div class="xl:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
             <h4 class="text-sm font-extrabold text-slate-900 border-b pb-2">1. Kustomisasi Kop, Judul &amp; Kolom TTD</h4>
+            ${presetControls()}
             <div>
               <label class="block font-bold text-slate-700 mb-0.5">Judul Ujian</label>
               <input type="text" data-eg-meta="examType" value="${esc(egState.examType)}" class="w-full px-3 py-2 rounded-xl border font-bold" />
@@ -633,7 +704,7 @@
                   </div>
                 </div>
                 <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
-                  <div class="font-extrabold text-indigo-950">📊 Kisi-Kisi Soal</div>
+                  <div class="font-extrabold text-indigo-950">📊 Kisi-Kisi</div>
                   <div class="flex gap-2">
                     <button type="button" id="btnEgWordKisi" class="flex-1 min-h-[38px] py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-extrabold transition">Word</button>
                     <button type="button" id="btnEgPdfKisi" class="flex-1 min-h-[38px] py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-extrabold transition">PDF</button>
@@ -655,6 +726,7 @@
                 <div>
                   <h4 class="text-sm font-extrabold text-slate-900">3. Daftar Butir Soal (PG: ${pgCnt} • PGK: ${pgkCnt} • Isian: ${isCnt})</h4>
                 </div>
+                <button type="button" id="btnEgClear" ${egState.questions.length ? '' : 'disabled'} class="min-h-[36px] px-3 rounded-xl border border-rose-300 text-rose-700 font-bold disabled:opacity-40">Kosongkan soal</button>
                 <button type="button" id="btnEgAddManual" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold">
                   + Tambah Soal Manual
                 </button>
@@ -796,6 +868,13 @@
   }
 
   function bindEvents(host) {
+    bindPresets(host);
+    document.getElementById('btnEgClear')?.addEventListener('click', () => {
+      if (!egState.questions.length || !window.confirm(`Kosongkan ${egState.questions.length} soal dari generator? Soal manual yang belum disimpan akan hilang. Bank Soal dan preset tetap tersimpan.`)) return;
+      egState.questions = [];
+      host.render();
+      host.showToast('Daftar soal dikosongkan.', 'success');
+    });
     document.getElementById('btnEgTtd')?.addEventListener('click', () =>
       window.LmsTeacherSignature.openConfigModal(host, egState.teacherName));
     if (window.OmrUi && window.OmrUi.getState && !window.OmrUi.getState().loaded && window.OmrUi.ensureLoaded) {
@@ -897,7 +976,7 @@
       return true;
     };
     document.getElementById('btnEgWordSoal')?.addEventListener('click', () => { if (requireQs()) downloadWordDoc(`Soal_${egState.subject}.doc`, buildLembarSoalHtml()); });
-    document.getElementById('btnEgPdfSoal')?.addEventListener('click', () => { if (requireQs()) openPdfPrintWindow(`Soal ${egState.examType}`, buildLembarSoalHtml()); });
+    document.getElementById('btnEgPdfSoal')?.addEventListener('click', () => { if (requireQs()) openPdfPrintWindow(egState.examType, buildLembarSoalHtml()); });
     document.getElementById('btnEgWordKisi')?.addEventListener('click', () => { if (requireQs()) downloadWordDoc(`Kisi_Kisi_${egState.subject}.doc`, buildKisiKisiHtml()); });
     document.getElementById('btnEgPdfKisi')?.addEventListener('click', () => { if (requireQs()) openPdfPrintWindow(`Kisi-Kisi ${egState.examType}`, buildKisiKisiHtml()); });
     document.getElementById('btnEgWordKartu')?.addEventListener('click', () => { if (requireQs()) downloadWordDoc(`Kartu_Soal_${egState.subject}.doc`, buildKartuSoalHtml()); });

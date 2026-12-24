@@ -7668,10 +7668,7 @@
         @media print { .no-print { display: none; } body { margin: 0; } }
       </style></head><body>
       <div class="top">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <img src="assets/logo-man1muba.png" alt="Logo MAN 1 Muba" style="width:36px;height:36px;object-fit:contain;" />
-          <div><strong>Kartu Akses Sekali Login LMS Akidah Akhlak & Fikih (${esc(viewKelas)} — ${list.length} Siswa)</strong><br/><span style="font-size:12px;color:#475569;">Pengelola Utama: ${PRIMARY_ADMIN_EMAIL}</span></div>
-        </div>
+        <div style="flex:1">${window.lmsKop(`<div><strong>Kartu Akses Sekali Login LMS Akidah Akhlak & Fikih (${esc(viewKelas)} — ${list.length} Siswa)</strong><br/><span style="font-size:12px;color:#475569;">Pengelola Utama: ${PRIMARY_ADMIN_EMAIL}</span></div>`)}</div>
         <button class="no-print" onclick="window.print()" style="padding:8px 16px;background:#065f46;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;">🖨 Cetak Sekarang</button>
       </div>
       <div class="grid">${cardsHtml}</div>

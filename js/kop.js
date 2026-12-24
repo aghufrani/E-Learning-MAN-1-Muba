@@ -5,11 +5,11 @@ window.lmsKop = function (centerHtml) {
   return `<table role="presentation" style="width:100%;break-inside:avoid;page-break-inside:avoid;border-collapse:collapse;border:0;margin:0;">
     <tr>
       <td style="border:0;width:72px;text-align:center;vertical-align:middle;padding:0;">
-        <img src="${man}" alt="MAN 1 Musi Banyuasin" width="44" height="64" style="object-fit:contain;vertical-align:middle;">
+        <img src="${kemenag}" alt="Kemenag RI" width="66" height="59" style="object-fit:contain;vertical-align:middle;">
       </td>
       <td style="border:0;text-align:center;vertical-align:middle;padding:0 6px;">${centerHtml}</td>
       <td style="border:0;width:72px;text-align:center;vertical-align:middle;padding:0;">
-        <img src="${kemenag}" alt="Kemenag RI" width="66" height="59" style="object-fit:contain;vertical-align:middle;">
+        <img src="${man}" alt="MAN 1 Musi Banyuasin" width="44" height="64" style="object-fit:contain;vertical-align:middle;">
       </td>
     </tr>
   </table>`;

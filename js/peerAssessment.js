@@ -1192,6 +1192,7 @@
 </body>
 </html>`);
     win.document.close();
+    window.ReportArchive?.attachPrint(win, 'peer');
   }
 
   function renderPlannerWorkspace(host, isTeacher) {
@@ -5039,6 +5040,7 @@
   </div>
 </body></html>`);
     win.document.close();
+    window.ReportArchive?.attachPrint(win, 'peer');
   }
 
   function exportGroupFinalReportExcel(rep) {

@@ -912,6 +912,7 @@
       ${pagesHtml}
       </body></html>`);
     w.document.close();
+    window.ReportArchive?.attachPrint(w, 'omr');
   }
 
   /* ===================== 5. GENERATOR LEMBAR SOAL ACAK TANPA NOMOR URUT ===================== */
@@ -1036,6 +1037,7 @@
       <div class="wrap">${guideHtml}${cardsHtml}</div>
       </body></html>`);
     w.document.close();
+    window.ReportArchive?.attachPrint(w, 'omr');
   }
 
   /* ===================== 6. MESIN PENILAIAN OMR & PENALTI DUPLIKAT ===================== */

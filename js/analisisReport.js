@@ -3813,6 +3813,7 @@
     if (w) {
       w.document.write(buildPrintHtml(false));
       w.document.close();
+    window.ReportArchive?.attachPrint(w, 'analisis');
       return;
     }
 
@@ -3842,6 +3843,16 @@
   }
 
   window.AnalisisReport = {
+    captureReport() {
+      if (!arState.loaded) throw new Error('Tunggu data analisis selesai dimuat.');
+      const {loaded, omrExams, omrScans, omrClasses, remedialSubs, raporConfig, uasScores, peerAvgs, ...settings} = arState;
+      return structuredClone(settings);
+    },
+    async restoreReport(settings) {
+      await ensureOmrDataLoaded(false);
+      if (!arState.loaded) throw new Error('Sumber analisis belum dapat dimuat.');
+      Object.assign(arState, structuredClone(settings));
+    },
     renderTab,
     bindEvents,
     refresh() { arState.loaded = false; }

@@ -490,6 +490,7 @@
                           <button type="button" data-omr-card-action="print:${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-bold transition">
                             📄 Soal &amp; LJK
                           </button>
+                          <button type="button" data-archive-exam="${esc(e.id)}" class="px-3 py-2 rounded-xl border border-emerald-200 text-emerald-800 font-bold">Simpan dokumentasi</button>
                           <button type="button" data-omr-card-action="config:${esc(e.id)}" class="min-h-[38px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition">
                             ⚙️ Edit
                           </button>
@@ -3943,6 +3944,23 @@
   }
 
   window.OmrUi = {
+    captureReport() {
+      if (!omrState.loaded) throw new Error('Tunggu data ulangan selesai dimuat.');
+      if (!['config','print'].includes(omrState.subTab)) return null;
+      const exam = structuredClone(getActiveExam());
+      readDraftFieldsFromDom(exam);
+      const print = Object.fromEntries(Object.entries(omrState).filter(([k]) => k.startsWith('print')));
+      return {exam, print};
+    },
+    async restoreReport({exam,print}) {
+      await ensureLoaded({},false);
+      if (!omrState.loaded) throw new Error('Data ulangan belum tersedia.');
+      stopCamera();
+      const draft = structuredClone(exam);
+      draft.id = '';
+      draft.examStatus = draft.config.examStatus = 'direncanakan';
+      Object.assign(omrState, print, {activeExamId:'', draftExam:draft, subTab:'config',pendingBankQuestions:null});
+    },
     renderTab,
     bindEvents,
     stopCamera,

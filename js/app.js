@@ -4386,6 +4386,8 @@
         }
 
         <!-- Konten Tab Aktif -->
+        ${window.ReportArchive.toolbar(state.tTab)}
+        <div id="reportContent" style="display:contents">
         ${
           state.tTab === 'dashboard'
             ? (window.TeacherDashboard ? window.TeacherDashboard.renderTab({
@@ -4433,6 +4435,7 @@
             ? (window.StudentOutcomes ? window.StudentOutcomes.renderTeacherRaporTab({ students: state.tStudents, progress: state.tProgress }) : '')
             : renderTeacherSettingsTab()
         }
+        </div>
       </div>
     `;
   }
@@ -5640,6 +5643,13 @@
   }
 
   function bindTeacherEvents() {
+    window.ReportArchive.bind(state, tab => {
+      if (state.tTab === 'omr') window.OmrUi?.stopCamera();
+      state.tTab = tab;
+      state.sidebarMobileOpen = false;
+      render();
+      window.scrollTo(0,0);
+    }, showToast);
     if (state.tTab === 'dashboard' && window.TeacherDashboard) {
       window.TeacherDashboard.bindEvents({
         students: state.tStudents,

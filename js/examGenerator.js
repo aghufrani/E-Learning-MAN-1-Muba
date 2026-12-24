@@ -593,6 +593,7 @@
     if (w) {
       w.document.write(buildHtml(false));
       w.document.close();
+    window.ReportArchive?.attachPrint(w, 'examgen');
       return;
     }
     const oldOv = document.getElementById('egPrintPreviewOverlay');
@@ -797,6 +798,7 @@
                             <div class="font-semibold text-slate-800 line-clamp-2">${esc(q.text)}</div>
                             <div class="text-[10.5px] text-slate-500">ATP: ${esc(q.atp || '-')} | Materi: ${esc(q.materi || '-')}</div>
                           </div>
+                          <button type="button" data-eg-edit="${idx}" class="px-2 py-1 rounded bg-emerald-50 text-emerald-800 border font-bold">Edit</button>
                           <button type="button" data-eg-del="${idx}" class="px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">🗑️</button>
                         </div>`
                         )
@@ -810,11 +812,12 @@
     `;
   }
 
-  function openManualModal(host) {
+  function openManualModal(host, index = -1) {
+    const current = egState.questions[index];
     host.openModal(`
       <form id="formEgManual" class="p-6 space-y-3 text-xs max-h-[90vh] overflow-y-auto">
         <div class="flex justify-between items-center border-b pb-2">
-          <h3 class="text-base font-extrabold text-slate-900">+ Tambah Butir Soal &amp; Kisi-Kisi</h3>
+          <h3 class="text-base font-extrabold text-slate-900">${current ? 'Edit' : 'Tambah'} Butir Soal &amp; Kisi-Kisi</h3>
           <button type="button" id="btnClsEgM" class="font-bold text-slate-400">✕</button>
         </div>
         <div class="grid grid-cols-3 gap-2.5">
@@ -837,9 +840,19 @@
           <input type="text" name="indikator" placeholder="Indikator Soal" class="px-2.5 py-1.5 rounded-lg border" />
           <input type="text" name="sumber" placeholder="Sumber Soal (mis. Buku Erlangga)" class="px-2.5 py-1.5 rounded-lg border" />
         </div>
-        <div class="flex justify-end pt-2 border-t"><button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-700 text-white font-extrabold">✓ Tambahkan</button></div>
+        <div class="flex justify-end pt-2 border-t"><button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-700 text-white font-extrabold">✓ ${current ? 'Simpan perubahan' : 'Tambahkan'}</button></div>
       </form>
     `);
+    if (current) {
+      const form = document.getElementById('formEgManual');
+      for (const key of ['qType','text','kognitif','kesukaran','atp','materi','indikator','sumber']) {
+        if (current[key] != null) form.elements[key].value = current[key];
+      }
+      form.elements.answer.value = (current.answer || []).join(', ');
+      (current.options || []).forEach((o,i) => {
+        if (i < 5) form.elements['opt'+(i+1)].value = o.text;
+      });
+    }
     document.getElementById('btnClsEgM')?.addEventListener('click', host.closeModal);
     document.getElementById('formEgManual')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -848,7 +861,7 @@
       const opts = [1, 2, 3, 4, 5]
         .map((n) => ({ id: qType === 'pgk' ? String(n) : String.fromCharCode(64 + n), text: norm(fd.get('opt' + n)) }))
         .filter((o) => o.text);
-      egState.questions.push({
+      const revised = {
         id: `EGM-${Date.now().toString(36)}`,
         qType,
         text: norm(fd.get('text')),
@@ -861,7 +874,11 @@
         materi: norm(fd.get('materi')),
         indikator: norm(fd.get('indikator')),
         sumber: norm(fd.get('sumber'))
-      });
+      };
+      if (current) {
+        if (current.qType === qType) revised.weight = current.weight ?? revised.weight;
+        egState.questions[index] = {...current, ...revised, id: current.id};
+      } else egState.questions.push(revised);
       host.closeModal();
       host.render();
     });
@@ -961,6 +978,9 @@
       host.render();
     });
     document.getElementById('btnEgAddManual')?.addEventListener('click', () => openManualModal(host));
+    document.querySelectorAll('[data-eg-edit]').forEach(b => {
+      b.onclick = () => openManualModal(host, Number(b.dataset.egEdit));
+    });
     document.querySelectorAll('[data-eg-del]').forEach((b) => {
       b.addEventListener('click', () => {
         egState.questions.splice(Number(b.getAttribute('data-eg-del')), 1);
@@ -1009,5 +1029,13 @@
     }
   }
 
-  window.ExamGenUi = { renderTab, bindEvents, loadFromBank };
+  window.ExamGenUi = {
+    captureReport: () => structuredClone(egState),
+    restoreReport(data) {
+      for (const key of Object.keys(egState)) {
+        if (Object.hasOwn(data,key)) egState[key] = structuredClone(data[key]);
+      }
+      activePreset = '';
+    },
+    renderTab, bindEvents, loadFromBank };
 })();

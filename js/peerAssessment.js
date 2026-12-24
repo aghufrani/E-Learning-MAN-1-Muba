@@ -4985,7 +4985,7 @@
     return { grp, grpPosts, grpReviews, grpTasks, grpTaskSubs, memberRows };
   }
 
-  function openPrintGroupFinalReportWindow(rep) {
+  function openPrintGroupFinalReportWindow(rep, isTeacher) {
     if (!rep) return;
     const win = window.open('', '_blank', 'width=960,height=800');
     if (!win) return;
@@ -5001,7 +5001,7 @@
   th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
   th { background: #f1f5f9; font-weight: bold; }
   .ttd { display: flex; justify-content: space-between; margin-top: 28px; text-align: center; }
-  .ttd div { width: 30%; }
+  .ttd > div { width: 30%; }
   @media print { .no-print { display: none; } }
 </style></head><body>
   <div class="no-print" style="margin-bottom:10px;text-align:right;"><button onclick="window.print()" style="padding:7px 14px;background:#065f46;color:#fff;border:none;border-radius:6px;font-weight:bold;cursor:pointer;">🖨️ Cetak / Simpan PDF Arsip</button></div>
@@ -5036,7 +5036,7 @@
   </table>
   <div class="ttd">
     <div>Mengetahui,<br/>Kepala Madrasah<br/><br/><br/><strong>Muhammad Yamin, S.Pd., M.Pd.</strong><br/>NIP. 197805052005011008</div>
-    <div>Guru Mata Pelajaran<div style="min-height:48px;">${window.LmsTeacherSignature ? window.LmsTeacherSignature.renderHtmlImg('Pengelola Utama LMS PAI', 44, 'center') : ''}</div><strong>Pengelola Utama LMS PAI</strong></div>
+    <div>Guru Mata Pelajaran<div style="min-height:48px;">${isTeacher && window.LmsTeacherSignature ? window.LmsTeacherSignature.renderHtmlImg('Pengelola Utama LMS PAI', 44, 'center') : ''}</div><strong>Pengelola Utama LMS PAI</strong></div>
     <div>Sekayu, ${new Date().toLocaleDateString('id-ID')}<br/>Ketua Kelompok<br/><br/><br/><strong>${esc(grp.leaderName || '-')}</strong></div>
   </div>
 </body></html>`);
@@ -5086,7 +5086,8 @@
         </div>
 
         <div class="flex flex-wrap gap-2">
-          <button type="button" id="btnPaPrintGrpRep" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm">
+          ${isTeacher ? '<button type="button" class="px-3 rounded border bg-white" id="btnPaTtd">Gambar / Unggah TTD PNG</button>' : ''}
+          <button type="button" id="btnPaPrintGrpRep"  class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold shadow-sm">
             🖨️ Cetak / Simpan PDF Arsip
           </button>
           <button type="button" id="btnPaExcelGrpRep" class="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold shadow-sm">
@@ -5135,7 +5136,12 @@
       </div>
     `);
     document.getElementById('btnClsPaGrpRep')?.addEventListener('click', host.closeModal);
-    document.getElementById('btnPaPrintGrpRep')?.addEventListener('click', () => openPrintGroupFinalReportWindow(rep));
+    if (isTeacher) document.getElementById('btnPaTtd')?.addEventListener('click', () => {
+      window.LmsTeacherSignature.openConfigModal({
+        ...host, render: () => openGroupFinalReportModal(host, groupId, true)
+      }, 'Pengelola Utama LMS PAI');
+    });
+    document.getElementById('btnPaPrintGrpRep')?.addEventListener('click', () => openPrintGroupFinalReportWindow(rep, isTeacher));
     document.getElementById('btnPaExcelGrpRep')?.addEventListener('click', () => {
       if (exportGroupFinalReportExcel(rep)) host.showToast('Arsip Excel Laporan Akhir Kelompok berhasil diunduh!', 'success');
     });

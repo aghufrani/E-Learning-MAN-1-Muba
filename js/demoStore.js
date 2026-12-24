@@ -148,13 +148,37 @@
     return db;
   }
 
+  // Store only teacher edits and deleted IDs for the bundled drafts.
+  const revision = window.LMS_BANK_REVISION || { old: {}, drafts: [] };
+  const draftJson = new Map(revision.drafts.map(q => [q.id, JSON.stringify(q)]));
+  const originalTexts = new Map((window.LMS_SEED_DATA?.questions || []).map(q => [q.id, q.text]));
+
   function loadDb() {
+    const db = readStoredDb();
+    const skip = new Set(db.removedTemplateIds || []);
+    for (const q of db.questions) skip.add(q.id);
+    for (const [id, json] of draftJson) {
+      if (!skip.has(id)) db.questions.push(JSON.parse(json));
+    }
+    return db;
+  }
+
+  function serializeDb(db) {
+    const missing = new Set(draftJson.keys());
+    const questions = db.questions.filter(q => {
+      missing.delete(q.id);
+      return !draftJson.has(q.id) || JSON.stringify(q) !== draftJson.get(q.id);
+    });
+    return JSON.stringify({ ...db, questions, removedTemplateIds: [...missing] });
+  }
+
+  function readStoredDb() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const seed = window.LMS_SEED_DATA || { settings: {}, semesters: [], courses: [], guru: [], siswa: [], modules: [], questions: [] };
       if (!raw) {
         const fresh = buildInitialFromSeed(seed);
-        saveDb(fresh);
+        saveDb(fresh, false);
         return fresh;
       }
       const parsed = JSON.parse(raw);
@@ -170,7 +194,7 @@
         !Array.isArray(parsed.peerTaskSubs)
       ) {
         const merged = mergeDbWithSeed(parsed, seed);
-        saveDb(merged);
+        saveDb(merged, false);
         return merged;
       }
       return parsed;
@@ -329,6 +353,13 @@
   }
 
   function enrichBankQuestion(db, q, maps) {
+    const fields = revision.old[q.id];
+    if (fields && originalTexts.get(q.id) === q.text) {
+      q = { ...q };
+      for (const [key, value] of Object.entries(fields)) {
+        if (!q[key] || (key === 'indikator' && q[key] === 'Peserta didik mampu memahami ' + q.topic)) q[key] = value;
+      }
+    }
     const m = maps || buildQuestionMaps(db);
     const mod = q.moduleId ? (m.modMap[q.moduleId] || m.modMap[baseModuleIdOf(q.moduleId)] || null) : null;
     const course = mod && mod.courseId ? (m.courseMap[mod.courseId] || null) : null;
@@ -474,16 +505,16 @@
     return { tahunPelajaran: py.full, folderName: py.shortLabel, ganjilId: py.ganjilId, genapId: py.genapId, created };
   }
 
-  function saveDb(db) {
+  function saveDb(db, hydrated = true) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      localStorage.setItem(STORAGE_KEY, hydrated ? serializeDb(db) : JSON.stringify(db));
     } catch (e) {
       // Jika kuota localStorage penuh karena lampiran file besar, bersihkan base64 lama
       (db.progress || []).forEach((p) => {
         delete p._indB64;
         delete p._prjB64;
       });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      localStorage.setItem(STORAGE_KEY, hydrated ? serializeDb(db) : JSON.stringify(db));
     }
   }
 

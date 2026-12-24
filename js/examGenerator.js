@@ -615,6 +615,7 @@
                 </div>
                 <div class="space-y-1">
                   <input type="text" data-eg-meta="teacherName" value="${esc(egState.teacherName)}" class="w-full px-2 py-1 rounded border bg-white font-bold" />
+                  <button type="button" id="btnEgTtd" class="rounded border px-2 py-1 bg-emerald-50 text-emerald-900">Gambar / Unggah TTD PNG</button>
                   <input type="text" data-eg-meta="teacherNip" value="${esc(egState.teacherNip)}" class="w-full px-2 py-1 rounded border bg-white font-mono text-[11px]" />
                 </div>
               </div>
@@ -809,6 +810,8 @@
   }
 
   function bindEvents(host) {
+    document.getElementById('btnEgTtd')?.addEventListener('click', () =>
+      window.LmsTeacherSignature.openConfigModal(host, egState.teacherName));
     if (window.OmrUi && window.OmrUi.getState && !window.OmrUi.getState().loaded && window.OmrUi.ensureLoaded) {
       window.OmrUi.ensureLoaded(host, false).then(() => host.render());
     }

@@ -182,6 +182,16 @@
       if (lbl && labelText) lbl.textContent = labelText;
     };
 
+    function saveTemplate(url) {
+      try {
+        setCustomPng(url);
+        return true;
+      } catch (error) {
+        host.showToast?.('TTD gagal disimpan. Periksa izin dan ruang penyimpanan browser.', 'error');
+        return false;
+      }
+    }
+
     const closeAndRefresh = () => {
       host.closeModal();
       if (host.render) host.render();
@@ -252,7 +262,7 @@
           return;
         }
         const pngUrl = pad.toDataURL('image/png');
-        setCustomPng(pngUrl);
+        if (!saveTemplate(pngUrl)) return;
         updatePreview(pngUrl, 'Pratinjau TTD Aktif (Gambar Kustom Tersimpan):');
         if (host.showToast) host.showToast('Gambar TTD berhasil disimpan!', 'success');
       });
@@ -279,7 +289,7 @@
           can.height = Math.max(1, Math.round(img.naturalHeight * sc));
           can.getContext('2d').drawImage(img, 0, 0, can.width, can.height);
           const pngUrl = can.toDataURL('image/png');
-          setCustomPng(pngUrl);
+          if (!saveTemplate(pngUrl)) return;
           updatePreview(pngUrl, 'Pratinjau TTD Aktif (PNG Kustom Tersimpan):');
           if (host.showToast) host.showToast('Template TTD PNG kustom berhasil disimpan!', 'success');
         };

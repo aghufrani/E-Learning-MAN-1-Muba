@@ -938,11 +938,10 @@
     const guideHtml = includeGuide
       ? `
       <div class="guide-box">
-        <div class="kop">
+        <div class="kop">${window.lmsKop(`
           <div style="font-size:12px;font-weight:700;">KANTOR KEMENTERIAN AGAMA KABUPATEN MUSI BANYUASIN</div>
           <div style="font-size:15px;font-weight:900;">MADRASAH ALIYAH NEGERI 1 MUSI BANYUASIN</div>
-          <div style="font-size:10px;font-style:italic;">Jalan Kolonel Wahid Udin No. 570, Kel. Serasan Jaya, Kec. Sekayu • Email: mansekayu@kemenag.go.id</div>
-        </div>
+          <div style="font-size:10px;font-style:italic;">Jalan Kolonel Wahid Udin No. 570, Kel. Serasan Jaya, Kec. Sekayu • Email: mansekayu@kemenag.go.id</div>`)}</div>
         <div style="text-align:center;font-weight:900;font-size:13px;margin:6px 0;">SOAL ASESMEN — ${esc(exam.title.toUpperCase())} (TP ${esc(exam.tahunPelajaran || '2026/2027')})</div>
         <table class="meta-tbl">
           <tr><td><strong>Mata Pelajaran</strong></td><td>: ${esc(exam.subject)}</td><td><strong>Bentuk Soal</strong></td><td>: PG, PG Kompleks, Isian Singkat</td></tr>

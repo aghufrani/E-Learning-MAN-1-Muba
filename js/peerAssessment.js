@@ -1090,8 +1090,8 @@
   <style>
     @page { size: A4; margin: 14mm; }
     body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; font-size: 11.5px; line-height: 1.48; margin: 0; padding: 14px; }
-    .kop { display: flex; align-items: center; gap: 14px; border-bottom: 3px double #065f46; padding-bottom: 10px; margin-bottom: 14px; }
-    .kop img { width: 54px; height: 54px; object-fit: contain; }
+    .kop { border-bottom: 3px double #065f46; padding-bottom: 10px; margin-bottom: 14px; }
+    
     .kop-t { flex: 1; text-align: center; }
     .kop-t h1 { font-size: 14px; margin: 0; text-transform: uppercase; color: #064e3b; }
     .kop-t h2 { font-size: 16px; margin: 2px 0; text-transform: uppercase; }
@@ -1112,14 +1112,13 @@
 </head>
 <body>
   <div class="noprint"><button onclick="window.print()">🖨 Cetak / Simpan sebagai PDF</button></div>
-  <div class="kop">
-    <img src="assets/logo-man1muba.png" onerror="this.style.display='none'" />
+  <div class="kop">${window.lmsKop(`
+    
     <div class="kop-t">
       <h1>Kementerian Agama Republik Indonesia — Kabupaten Musi Banyuasin</h1>
       <h2>MAN 1 MUSI BANYUASIN (NPSN 10648929)</h2>
       <p>Panduan Perencanaan LKPD, Rencana Tugas Audiens &amp; Dual Rubrik Penilaian Sebaya (KBC Panca Cinta)</p>
-    </div>
-  </div>
+    </div>`)}</div>
 
   <table class="meta">
     <tr><td style="width:155px"><strong>Judul Rencana / LKPD</strong></td><td>: ${esc(d.title || '-')}</td><td style="width:120px"><strong>Penyusun</strong></td><td>: ${esc((user && user.nama) || 'Siswa / Guru')}${user && user.kelas ? ` (${esc(user.kelas)})` : ''}</td></tr>
@@ -5005,10 +5004,9 @@
   @media print { .no-print { display: none; } }
 </style></head><body>
   <div class="no-print" style="margin-bottom:10px;text-align:right;"><button onclick="window.print()" style="padding:7px 14px;background:#065f46;color:#fff;border:none;border-radius:6px;font-weight:bold;cursor:pointer;">🖨️ Cetak / Simpan PDF Arsip</button></div>
-  <div class="kop">
+  <div class="kop">${window.lmsKop(`
     <h2>MADRASAH ALIYAH NEGERI 1 MUSI BANYUASIN</h2>
-    <p>Jl. Kol. Wahid Udin No. 570, Sekayu • Arsip Resmi Laporan Akhir Kelompok Penilaian Sebaya (KMA 1503/2025)</p>
-  </div>
+    <p>Jl. Kol. Wahid Udin No. 570, Sekayu • Arsip Resmi Laporan Akhir Kelompok Penilaian Sebaya (KMA 1503/2025)</p>`)}</div>
   <h3>A. Identitas Kelompok</h3>
   <table>
     <tr><th style="width:24%">Nama Kelompok</th><td><strong>${esc(grp.name)}</strong> (${esc(grp.kelas)})</td><th style="width:20%">Ketua Kelompok</th><td>${esc(grp.leaderName || '-')}</td></tr>

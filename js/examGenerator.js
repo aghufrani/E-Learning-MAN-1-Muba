@@ -186,36 +186,22 @@
   }
 
   /* ===================== 2. BUILDER HTML DOKUMEN RESMI (WORD & PRINT PDF) ===================== */
-  function getLogoAbsUrl() {
-    try { return new URL('assets/logo-man1muba.png', window.location.href).href; }
-    catch (e) { return 'assets/logo-man1muba.png'; }
-  }
+
 
   function buildKopAndMetaHtml(docTitle) {
-    const logoUrl = getLogoAbsUrl();
+
     const pgCnt = egState.questions.filter((q) => q.qType === 'pg').length;
     const pgkCnt = egState.questions.filter((q) => q.qType === 'pgk').length;
     const isCnt = egState.questions.filter((q) => q.qType === 'isian').length;
     const bentuk = [pgCnt ? 'PG' : '', pgkCnt ? 'PG Kompleks' : '', isCnt ? 'Isian Singkat' : ''].filter(Boolean).join(', ') || 'PG';
 
     return `
-      <table style="width:100%;border-collapse:collapse;border-bottom:3.5px double #000;margin-bottom:10px;">
-        <tr>
-          <td style="width:72px;text-align:center;vertical-align:middle;padding:2px 4px 8px;">
-            <img src="${esc(logoUrl)}" width="58" height="58" style="object-fit:contain;" />
-          </td>
-          <td style="text-align:center;vertical-align:middle;padding:2px 6px 8px;line-height:1.25;">
-            <div style="font-size:11pt;font-weight:bold;letter-spacing:0.2px;">${esc(egState.kemenagLine1)}</div>
+      <div style="border-bottom:3.5px double #000;margin-bottom:10px;padding-bottom:8px;line-height:1.25;">${window.lmsKop(`<div style="font-size:11pt;font-weight:bold;letter-spacing:0.2px;">${esc(egState.kemenagLine1)}</div>
             <div style="font-size:11pt;font-weight:bold;">${esc(egState.kemenagLine2)}</div>
             <div style="font-size:13pt;font-weight:bold;">${esc(egState.kemenagLine3)}</div>
             <div style="font-size:9.5pt;font-style:italic;">${esc(egState.alamat)}</div>
             <div style="font-size:9pt;font-style:italic;">${esc(egState.kontak)}</div>
-          </td>
-          <td style="width:72px;text-align:center;vertical-align:middle;padding:2px 4px 8px;">
-            <img src="${esc(logoUrl)}" width="58" height="58" style="object-fit:contain;" />
-          </td>
-        </tr>
-      </table>
+          `)}</div>
       <div style="text-align:center;font-weight:bold;font-size:11.5pt;margin:8px 0 10px;line-height:1.35;">
         <div>${esc(docTitle)}</div>
         <div>TAHUN PELAJARAN ${esc(egState.tahunPelajaran)}</div>
